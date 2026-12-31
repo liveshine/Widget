@@ -10,6 +10,24 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -330,7 +348,31 @@ private fun WidgetStudioApp(
             }
         }
     ) { innerPadding ->
-        when (tab) {
+        AnimatedContent(
+            targetState = tab,
+            label = "tabTransition",
+            transitionSpec = {
+                val forward = targetState >= initialState
+                val slideSpec = spring<androidx.compose.ui.unit.IntOffset>(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+                val enter = slideInHorizontally(animationSpec = slideSpec) { width ->
+                    if (forward) width / 8 else -width / 8
+                } + fadeIn(animationSpec = tween(220)) + scaleIn(
+                    initialScale = 0.985f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
+                val exit = slideOutHorizontally(animationSpec = slideSpec) { width ->
+                    if (forward) -width / 10 else width / 10
+                } + fadeOut(animationSpec = tween(160))
+                enter togetherWith exit
+            }
+        ) { currentTab ->
+        when (currentTab) {
             0 -> CreateScreen(
                 padding = innerPadding,
                 availableUpdate = availableUpdate,
@@ -573,6 +615,7 @@ private fun WidgetStudioApp(
                 }
             )
         }
+        }
     }
 }
 
@@ -583,7 +626,14 @@ private fun StudioCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioLowBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            ),
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
         border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.42f))
@@ -832,22 +882,38 @@ private fun CreateScreen(
             }
         }
 
-        // Zero-AI On-Device Widget Customizer Card
-        val activeDraft = draftEdit
-        if (showCustomizer && activeDraft != null) {
-            item {
-                CustomizeWidgetCard(
-                    design = activeDraft,
-                    onChange = { draftEdit = it },
-                    onApply = {
-                        val updated = draftEdit ?: activeDraft
-                        onApplyCustomDesign(updated)
-                        onColorModeChange(updated.colorMode)
-                        onSizeChange(updated.sizePreset)
-                        showCustomizer = false
-                    },
-                    onCancel = { showCustomizer = false }
-                )
+        // Zero-AI On-Device Widget Customizer Card with spring expand/collapse
+        item(key = "customizer_panel") {
+            val activeDraft = draftEdit
+            AnimatedVisibility(
+                visible = showCustomizer && activeDraft != null,
+                enter = expandVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ) + fadeIn(animationSpec = tween(220)),
+                exit = shrinkVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                ) + fadeOut(animationSpec = tween(160))
+            ) {
+                if (activeDraft != null) {
+                    CustomizeWidgetCard(
+                        design = activeDraft,
+                        onChange = { draftEdit = it },
+                        onApply = {
+                            val updated = draftEdit ?: activeDraft
+                            onApplyCustomDesign(updated)
+                            onColorModeChange(updated.colorMode)
+                            onSizeChange(updated.sizePreset)
+                            showCustomizer = false
+                        },
+                        onCancel = { showCustomizer = false }
+                    )
+                }
             }
         }
 
@@ -1192,27 +1258,33 @@ private fun MiniWidgetCanvas(
     val scheme = MaterialTheme.colorScheme
     val useDynamic = colorMode == WidgetDesign.COLOR_DYNAMIC
 
-    val bgColor = if (useDynamic || latest == null) {
+    val targetBg = if (useDynamic || latest == null) {
         scheme.surfaceContainerHigh
     } else {
         Color(latest.background())
     }
-    val fgColor = if (useDynamic || latest == null) {
+    val targetFg = if (useDynamic || latest == null) {
         scheme.onSurface
     } else {
         Color(latest.foreground())
     }
-    val mutedColor = fgColor.copy(alpha = 0.72f)
-    val accentColor = if (useDynamic || latest == null) {
+    val targetAccent = if (useDynamic || latest == null) {
         scheme.primary
     } else {
         Color(latest.accent())
     }
-    val onAccentColor = if (useDynamic || latest == null) {
+    val targetOnAccent = if (useDynamic || latest == null) {
         scheme.onPrimary
     } else {
         Color(latest.onAccent())
     }
+
+    val colorSpring = spring<Color>(stiffness = Spring.StiffnessMediumLow)
+    val bgColor by animateColorAsState(targetValue = targetBg, animationSpec = colorSpring, label = "widgetBg")
+    val fgColor by animateColorAsState(targetValue = targetFg, animationSpec = colorSpring, label = "widgetFg")
+    val mutedColor = fgColor.copy(alpha = 0.72f)
+    val accentColor by animateColorAsState(targetValue = targetAccent, animationSpec = colorSpring, label = "widgetAccent")
+    val onAccentColor by animateColorAsState(targetValue = targetOnAccent, animationSpec = colorSpring, label = "widgetOnAccent")
 
     val titleText = latest?.title?.ifBlank { null }
         ?: draftPrompt.trim().take(36).ifBlank {
@@ -1241,23 +1313,61 @@ private fun MiniWidgetCanvas(
         }
     val eyebrowText = latest?.eyebrow?.ifBlank { null } ?: previewKind.replaceFirstChar { it.uppercase() }
     val progressPct = latest?.progressPercent ?: 68
+    val animatedProgress by animateFloatAsState(
+        targetValue = (progressPct / 100f).coerceIn(0f, 1f),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioLowBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "widgetProgress"
+    )
     val metricValueText = latest?.metricValue?.ifBlank { null } ?: "4.2h"
     val metricLabelText = latest?.metricLabel?.ifBlank { null } ?: "Focus today"
     val buttonLabelText = latest?.buttonLabel?.ifBlank { null } ?: "Open"
-    val cornerDp = when (latest?.cornerStyle) {
+    val targetCornerDp = when (latest?.cornerStyle) {
         "rounded" -> 28.dp
         "compact" -> 14.dp
         else -> 22.dp
     }
+    val cornerDp by animateDpAsState(
+        targetValue = targetCornerDp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioLowBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "widgetCorner"
+    )
 
     Surface(
         shape = RoundedCornerShape(cornerDp),
         color = bgColor,
         contentColor = fgColor,
         border = BorderStroke(1.dp, fgColor.copy(alpha = 0.08f)),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioLowBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
     ) {
-        when (previewKind) {
+        AnimatedContent(
+            targetState = Triple(latest?.id ?: "draft", previewKind, latest?.sizePreset ?: "4x2"),
+            label = "widgetSwitch",
+            transitionSpec = {
+                val enter = fadeIn(animationSpec = tween(220)) + scaleIn(
+                    initialScale = 0.94f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
+                val exit = fadeOut(animationSpec = tween(140))
+                (enter togetherWith exit).using(SizeTransform(clip = false))
+            }
+        ) { (_, activeKind, _) ->
+        when (activeKind) {
             "progress" -> {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -1280,7 +1390,7 @@ private fun MiniWidgetCanvas(
                         )
                     }
                     LinearProgressIndicator(
-                        progress = { progressPct / 100f },
+                        progress = { animatedProgress },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(8.dp)
@@ -1442,6 +1552,7 @@ private fun MiniWidgetCanvas(
                 }
             }
         }
+        }
     }
 }
 
@@ -1519,7 +1630,7 @@ private fun LibraryScreen(
             } else {
                 Color(design.accent())
             }
-            StudioCard {
+            StudioCard(modifier = Modifier.animateItem()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

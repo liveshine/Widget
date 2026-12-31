@@ -68,6 +68,7 @@ export function WidgetRenderer({
         : 'rounded-[24px]';
 
   const compact = compactPreview || size === '2x1';
+  const square = !compactPreview && size === '2x2';
   const tall = !compactPreview && size === '4x3';
   const wide = size === '4x2' || size === '4x3';
 
@@ -96,7 +97,7 @@ export function WidgetRenderer({
       data-kind={design.kind}
       style={{ backgroundColor: bg, color: fg }}
       className={`relative flex flex-col justify-between overflow-hidden shadow-lg shadow-black/15 transition-colors duration-200 ${radiusClass} ${sizeClass} ${
-        compact ? 'p-3.5' : 'p-4'
+        compact || square ? 'p-3.5' : 'p-4'
       }`}
     >
       {/* Subtle tonal top highlight inside Material 3 surface */}
@@ -111,7 +112,9 @@ export function WidgetRenderer({
         }}
       />
 
-      <div className="relative flex min-h-0 flex-1 flex-col justify-center">
+      <div
+        className={`relative flex min-h-0 flex-1 flex-col ${square ? 'justify-start' : 'justify-center'}`}
+      >
         {design.eyebrow && !compact && design.kind !== 'image' && (
           <div
             className="mb-1 truncate text-[11px] font-medium tracking-[0.01em]"
@@ -170,14 +173,14 @@ export function WidgetRenderer({
             </div>
             <div
               className={`mt-1 truncate font-display font-bold tracking-tight tabular-nums leading-none ${
-                compact ? 'text-[28px]' : 'text-[38px]'
+                compact ? 'text-[28px]' : square ? 'text-[30px]' : 'text-[38px]'
               }`}
               style={{ color: accent }}
             >
               {design.metricValue || '—'}
             </div>
             {design.subtitle && !compact && (
-              <p className="mt-1.5 line-clamp-2 text-[11px] leading-snug" style={{ color: muted }}>
+              <p className="mt-1 line-clamp-2 text-[11px] leading-snug" style={{ color: muted }}>
                 {design.subtitle}
               </p>
             )}
@@ -371,14 +374,14 @@ export function WidgetRenderer({
 
       {/* Primary action pill on non-clock, non-actions cards */}
       {!compact && design.kind !== 'clock' && design.kind !== 'actions' && (
-        <div className="relative mt-2.5 flex items-center gap-2">
+        <div className={`relative flex items-center gap-2 ${square ? 'mt-2' : 'mt-2.5'}`}>
           <span
-            className="inline-flex items-center gap-1 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[11px] font-semibold"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[11px] font-semibold"
             style={{ backgroundColor: accent, color: onAccent }}
           >
             {design.buttonLabel || 'Open'}
           </span>
-          {design.url && (
+          {design.url && !square && (
             <span className="truncate text-[10px]" style={{ color: muted }}>
               {design.url.replace(/^https?:\/\//, '').split('/')[0]}
             </span>
