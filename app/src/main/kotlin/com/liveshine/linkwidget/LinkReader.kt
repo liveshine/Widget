@@ -64,7 +64,7 @@ object LinkReader {
     }
 
     private fun decode(s: String): String = s
-        .replace("&amp;", "&").replace("&quot;", """)
+        .replace("&amp;", "&").replace("&quot;", "\"")
         .replace("&#39;", "'").replace("&#x27;", "'")
         .replace("&lt;", "<").replace("&gt;", ">")
         .trim()

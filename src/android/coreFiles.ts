@@ -264,7 +264,6 @@ dependencies {
     content: `<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowOptOutEdgeToEdgeEnforcement">false</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
@@ -280,7 +279,6 @@ dependencies {
     content: `<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowOptOutEdgeToEdgeEnforcement">false</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
@@ -341,13 +339,52 @@ dependencies {
 `,
   },
   {
+    path: 'app/src/main/res/values/colors.xml',
+    category: 'Resources & Manifest',
+    language: 'xml',
+    summary: 'API 26+ adaptive icon fallback background color matching Material 3 Sage.',
+    content: `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_bg">#CFE8DC</color>
+</resources>
+`,
+  },
+  {
+    path: 'app/src/main/res/values-v31/colors.xml',
+    category: 'Resources & Manifest',
+    language: 'xml',
+    summary: 'Android 12+ Material You dynamic background color for launcher icon.',
+    content: `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_bg">@android:color/system_accent2_100</color>
+</resources>
+`,
+  },
+  {
+    path: 'app/src/main/res/drawable/ic_link.xml',
+    category: 'Resources & Manifest',
+    language: 'xml',
+    summary: 'Crisp Material 3 vector foreground and monochrome icon for the adaptive launcher icon.',
+    content: `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#122920"
+        android:pathData="M36,34h16c2.21,0 4,1.79 4,4v12c0,2.21 -1.79,4 -4,4H36c-2.21,0 -4,-1.79 -4,-4V38C32,35.79 33.79,34 36,34zM64,34h8c2.21,0 4,1.79 4,4v32c0,2.21 -1.79,4 -4,4h-8c-2.21,0 -4,-1.79 -4,-4V38C60,35.79 61.79,34 64,34zM36,60h16c2.21,0 4,1.79 4,4v6c0,2.21 -1.79,4 -4,4H36c-2.21,0 -4,-1.79 -4,-4v-6C32,61.79 33.79,60 36,60z" />
+</vector>
+`,
+  },
+  {
     path: 'app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml',
     category: 'Resources & Manifest',
     language: 'xml',
-    summary: 'Adaptive icon with monochrome layer so Widget Studio supports Android 13+ Material You themed icons.',
+    summary: 'Adaptive icon with API-safe Material You background and monochrome layer for Android 13+ themed icons.',
     content: `<?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@android:color/system_accent2_100" />
+    <background android:drawable="@color/ic_launcher_bg" />
     <foreground android:drawable="@drawable/ic_link" />
     <monochrome android:drawable="@drawable/ic_link" />
 </adaptive-icon>
@@ -1086,7 +1123,7 @@ object LinkReader {
     }
 
     private fun decode(s: String): String = s
-        .replace("&amp;", "&").replace("&quot;", "\"")
+        .replace("&amp;", "&").replace("&quot;", "\\\"")
         .replace("&#39;", "'").replace("&#x27;", "'")
         .replace("&lt;", "<").replace("&gt;", ">")
         .trim()
