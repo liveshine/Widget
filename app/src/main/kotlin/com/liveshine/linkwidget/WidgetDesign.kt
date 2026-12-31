@@ -12,8 +12,26 @@ import kotlin.math.roundToInt
 
 data class WidgetAction(val label: String, val url: String)
 
+data class CustomProperty(
+    val key: String,
+    val label: String,
+    val type: String = TYPE_TEXT,
+    val value: String = "",
+    val options: List<String> = emptyList(),
+    val field: String = ""
+) {
+    companion object {
+        const val TYPE_TEXT = "text"
+        const val TYPE_NUMBER = "number"
+        const val TYPE_TOGGLE = "toggle"
+        const val TYPE_CHOICE = "choice"
+        const val TYPE_COLOR = "color"
+        val ALLOWED_TYPES = setOf(TYPE_TEXT, TYPE_NUMBER, TYPE_TOGGLE, TYPE_CHOICE, TYPE_COLOR)
+    }
+}
+
 data class WidgetDesign(
-    val id: String = "w_${System.currentTimeMillis()}",
+    val id: String = "w_${System.currentTimeMillis()}_${(100..999).random()}",
     val url: String = "",
     val title: String,
     val subtitle: String,
@@ -43,6 +61,7 @@ data class WidgetDesign(
     val liveCity: String = "London",
     val lastUpdated: String = "",
     val actions: List<WidgetAction> = emptyList(),
+    val customProps: List<CustomProperty> = emptyList(),
     val designNotes: String = "",
     val createdByAi: Boolean = false
 ) {
@@ -94,6 +113,102 @@ data class WidgetDesign(
         )
     }
 
+    fun effectiveCustomProps(): List<CustomProperty> {
+        if (customProps.isNotEmpty()) return customProps
+        val base = mutableListOf(
+            CustomProperty("showEyebrow", "Show eyebrow", CustomProperty.TYPE_TOGGLE, "true", field = "showEyebrow"),
+            CustomProperty("showSubtitle", "Show subtitle", CustomProperty.TYPE_TOGGLE, "true", field = "showSubtitle"),
+            CustomProperty("density", "Spacing", CustomProperty.TYPE_CHOICE, "cozy", listOf("cozy", "compact"), field = "density"),
+            CustomProperty("accentColor", "Accent color", CustomProperty.TYPE_COLOR, accentColor, field = "accentColor")
+        )
+        when (kind) {
+            "progress" -> {
+                base.add(CustomProperty("targetValue", "Daily goal", CustomProperty.TYPE_NUMBER, targetValue.coerceAtLeast(1).toString(), field = "targetValue"))
+                base.add(CustomProperty("stepSize", "+/− step", CustomProperty.TYPE_NUMBER, stepSize.coerceAtLeast(1).toString(), field = "stepSize"))
+            }
+            "metric" -> {
+                if (liveSource == LIVE_WEATHER) {
+                    base.add(CustomProperty("liveCity", "City", CustomProperty.TYPE_TEXT, liveCity.ifBlank { "London" }, field = "liveCity"))
+                } else {
+                    base.add(CustomProperty("metricValue", "Main value", CustomProperty.TYPE_TEXT, metricValue, field = "metricValue"))
+                    base.add(CustomProperty("metricLabel", "Unit label", CustomProperty.TYPE_TEXT, metricLabel, field = "metricLabel"))
+                }
+            }
+            "actions" -> {
+                base.add(CustomProperty("buttonLabel", "Default button", CustomProperty.TYPE_TEXT, buttonLabel, field = "buttonLabel"))
+            }
+        }
+        return base
+    }
+
+    fun customPropValue(key: String, fallback: String = ""): String =
+        customProps.firstOrNull { it.key == key || it.field == key }?.value ?: fallback
+
+    fun customPropBool(key: String, fallback: Boolean = true): Boolean {
+        val raw = customPropValue(key, "")
+        if (raw.isBlank()) return fallback
+        return raw.lowercase() != "false" && raw != "0"
+    }
+
+    fun applyCustomProp(key: String, rawValue: String): WidgetDesign {
+        val props = effectiveCustomProps().toMutableList()
+        val idx = props.indexOfFirst { it.key == key }
+        if (idx < 0) return this
+        val target = props[idx]
+        var nextVal = when (target.type) {
+            CustomProperty.TYPE_TOGGLE -> if (rawValue.lowercase() == "false" || rawValue == "0") "false" else "true"
+            CustomProperty.TYPE_COLOR -> validHex(rawValue, target.value.ifBlank { accentColor })
+            else -> rawValue.take(96)
+        }
+        val binding = target.field.ifBlank { target.key }
+        var updated = this
+        when (binding) {
+            "title" -> updated = updated.copy(title = nextVal.take(46).ifBlank { updated.title })
+            "subtitle" -> updated = updated.copy(subtitle = nextVal.take(96))
+            "eyebrow" -> updated = updated.copy(eyebrow = nextVal.take(28))
+            "buttonLabel" -> updated = updated.copy(buttonLabel = nextVal.take(18).ifBlank { "Open" })
+            "metricValue" -> updated = updated.copy(metricValue = nextVal.take(16))
+            "metricLabel" -> updated = updated.copy(metricLabel = nextVal.take(42))
+            "liveCity" -> updated = updated.copy(liveCity = nextVal.take(48).ifBlank { "London" })
+            "backgroundColor" -> updated = updated.copy(colorMode = COLOR_CUSTOM, backgroundColor = validHex(nextVal, updated.backgroundColor))
+            "textColor" -> updated = updated.copy(colorMode = COLOR_CUSTOM, textColor = validHex(nextVal, updated.textColor))
+            "accentColor" -> updated = updated.copy(colorMode = COLOR_CUSTOM, accentColor = validHex(nextVal, updated.accentColor))
+            "visualStyle" -> nextVal.lowercase().takeIf { it in VISUAL_STYLES }?.let { updated = updated.copy(visualStyle = it) }
+            "cornerStyle" -> nextVal.lowercase().takeIf { it in setOf("system", "rounded", "compact") }?.let { updated = updated.copy(cornerStyle = it) }
+            "sizePreset" -> nextVal.lowercase().takeIf { it in setOf("2x1", "2x2", "4x2", "4x3") }?.let { updated = updated.copy(sizePreset = it) }
+            "targetValue" -> {
+                val t = nextVal.filter { it.isDigit() }.toIntOrNull()?.coerceIn(1, 100000) ?: 100
+                val cur = updated.currentValue.coerceIn(0, t)
+                val pct = ((cur * 100f) / t).roundToInt().coerceIn(0, 100)
+                updated = updated.copy(
+                    targetValue = t,
+                    currentValue = cur,
+                    progressPercent = pct,
+                    metricValue = if (t != 100) "$cur/$t" else "$pct%"
+                )
+                nextVal = t.toString()
+            }
+            "currentValue" -> {
+                val safeT = updated.targetValue.coerceAtLeast(1)
+                val cur = nextVal.filter { it.isDigit() }.toIntOrNull()?.coerceIn(0, safeT) ?: 0
+                val pct = ((cur * 100f) / safeT).roundToInt().coerceIn(0, 100)
+                updated = updated.copy(
+                    currentValue = cur,
+                    progressPercent = pct,
+                    metricValue = if (safeT != 100) "$cur/$safeT" else "$pct%"
+                )
+                nextVal = cur.toString()
+            }
+            "stepSize" -> {
+                val st = nextVal.filter { it.isDigit() }.toIntOrNull()?.coerceIn(1, 1000) ?: 1
+                updated = updated.copy(stepSize = st)
+                nextVal = st.toString()
+            }
+        }
+        props[idx] = target.copy(value = nextVal)
+        return updated.copy(customProps = props)
+    }
+
     fun toJson(): String {
         val itemArray = JSONArray().apply {
             items.take(5).forEach { put(it.take(70)) }
@@ -107,6 +222,20 @@ data class WidgetDesign(
         val actionArray = JSONArray().apply {
             actions.take(4).forEach {
                 put(JSONObject().put("label", it.label.take(22)).put("url", it.url))
+            }
+        }
+        val propsArray = JSONArray().apply {
+            customProps.take(10).forEach { prop ->
+                val opts = JSONArray().apply { prop.options.take(6).forEach { put(it.take(24)) } }
+                put(
+                    JSONObject()
+                        .put("key", prop.key.take(32))
+                        .put("label", prop.label.take(32))
+                        .put("type", prop.type)
+                        .put("value", prop.value.take(96))
+                        .put("options", opts)
+                        .put("field", prop.field.take(28))
+                )
             }
         }
         return JSONObject()
@@ -140,6 +269,7 @@ data class WidgetDesign(
             .put("liveCity", liveCity.take(48))
             .put("lastUpdated", lastUpdated.take(24))
             .put("actions", actionArray)
+            .put("customProps", propsArray)
             .put("designNotes", designNotes.take(160))
             .put("createdByAi", createdByAi)
             .toString()
@@ -203,6 +333,7 @@ data class WidgetDesign(
                         if (label.isNotBlank() && isWebUrl(dest)) add(WidgetAction(label, dest))
                     }
                 }
+                val parsedProps = sanitizeCustomPropsJson(json.optJSONArray("customProps"))
 
                 val rawKind = json.optString("kind", "progress").lowercase()
                 val rawMode = json.optString("colorMode", COLOR_DYNAMIC).lowercase()
@@ -218,7 +349,7 @@ data class WidgetDesign(
                 val step = json.optInt("stepSize", if (target <= 20) 1 else 10).coerceIn(1, 1000)
 
                 WidgetDesign(
-                    id = json.optString("id").ifBlank { "w_${System.currentTimeMillis()}" },
+                    id = json.optString("id").ifBlank { "w_${System.currentTimeMillis()}_${(100..999).random()}" },
                     url = url,
                     title = json.optString("title", "Your widget").ifBlank { "Your widget" }.take(46),
                     subtitle = json.optString("subtitle").take(96),
@@ -248,12 +379,51 @@ data class WidgetDesign(
                     liveCity = json.optString("liveCity", "London").ifBlank { "London" }.take(48),
                     lastUpdated = json.optString("lastUpdated").take(24),
                     actions = parsedActions,
+                    customProps = parsedProps,
                     designNotes = json.optString("designNotes").take(160),
                     createdByAi = json.optBoolean("createdByAi", false)
                 )
             } catch (_: Exception) {
                 null
             }
+        }
+
+        fun sanitizeCustomPropsJson(arr: JSONArray?): List<CustomProperty> {
+            if (arr == null) return emptyList()
+            val seen = LinkedHashSet<String>()
+            val out = mutableListOf<CustomProperty>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val key = obj.optString("key").trim().replace(Regex("[^a-zA-Z0-9_-]"), "").take(32)
+                val label = obj.optString("label").trim().take(32)
+                if (key.isBlank() || label.isBlank() || !seen.add(key)) continue
+                val rawType = obj.optString("type", CustomProperty.TYPE_TEXT).lowercase()
+                val type = if (rawType in CustomProperty.ALLOWED_TYPES) rawType else CustomProperty.TYPE_TEXT
+                val opts = buildList {
+                    val oArr = obj.optJSONArray("options")
+                    if (type == CustomProperty.TYPE_CHOICE && oArr != null) {
+                        for (j in 0 until minOf(oArr.length(), 6)) {
+                            oArr.optString(j).trim().take(24).takeIf { it.isNotBlank() }?.let { add(it) }
+                        }
+                    }
+                }
+                var value = obj.optString("value").trim().take(96)
+                when (type) {
+                    CustomProperty.TYPE_TOGGLE -> {
+                        value = if (value.lowercase() == "false" || value == "0") "false" else "true"
+                    }
+                    CustomProperty.TYPE_COLOR -> {
+                        value = validHex(value, "#A5D0BC")
+                    }
+                    CustomProperty.TYPE_CHOICE -> {
+                        if (opts.size >= 2 && value !in opts) value = opts.first()
+                    }
+                }
+                val field = obj.optString("field").trim().take(28)
+                out.add(CustomProperty(key, label, type, value, if (opts.size >= 2) opts else emptyList(), field))
+                if (out.size >= 10) break
+            }
+            return out
         }
 
         fun isWebUrl(value: String): Boolean = try {
@@ -439,7 +609,7 @@ object WidgetPreferences {
             .filterNot { it.id == design.id }
             .toMutableList()
         recent.add(0, design)
-        val recentJson = JSONArray().apply { recent.take(30).forEach { put(it.toJson()) } }
+        val recentJson = JSONArray().apply { recent.forEach { put(it.toJson()) } }
         prefs(context).edit()
             .putString(LATEST, design.toJson())
             .putString(RECENT, recentJson.toString())

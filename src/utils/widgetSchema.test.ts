@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyCustomProperty,
+  effectiveCustomProps,
+  getCustomPropBool,
+  getCustomPropValue,
+  sanitizeCustomProps,
   sanitizeWidgetDesign,
   toggleChecklistItem,
   adjustProgress,
@@ -73,4 +78,49 @@ test('adjustProgress clamps within 0..targetValue and updates percent', () => {
   );
   assert.equal(down.currentValue, 0);
   assert.equal(down.progressPercent, 0);
+});
+
+test('customProps sanitize, provide starter fallbacks, and apply live bindings offline', () => {
+  const starter = SEED_WIDGETS[0];
+  const fallback = effectiveCustomProps(starter);
+  assert.ok(fallback.length >= 3);
+  assert.equal(getCustomPropBool(starter, 'showEyebrow', true), true);
+
+  const hidEyebrow = applyCustomProperty(starter, 'showEyebrow', 'false');
+  assert.equal(getCustomPropBool(hidEyebrow, 'showEyebrow', true), false);
+
+  const compactSpacing = applyCustomProperty(hidEyebrow, 'density', 'compact');
+  assert.equal(getCustomPropValue(compactSpacing, 'density', 'cozy'), 'compact');
+
+  const rawProps = sanitizeCustomProps([
+    { key: 'dailyGoal', label: 'Daily goal', type: 'number', value: '8', field: 'targetValue' },
+    { key: 'accent', label: 'Accent tint', type: 'color', value: '#ff6b4a', field: 'accentColor' },
+    { key: 'mood', label: 'Mood', type: 'choice', value: 'calm', options: ['calm', 'bold'], field: 'none' },
+    { key: 'coerced', label: 'Note', type: 'unknown', value: 'x' },
+    { key: '', label: 'Missing key', type: 'text', value: 'y' },
+  ]);
+  assert.equal(rawProps.length, 4);
+  assert.equal(rawProps[3].type, 'text');
+
+  const aiWidget = sanitizeWidgetDesign(
+    {
+      title: 'Hydration',
+      subtitle: 'Drink water',
+      kind: 'progress',
+      currentValue: 4,
+      targetValue: 8,
+      progressPercent: 50,
+      customProps: rawProps,
+    },
+    { createdByAi: true }
+  );
+
+  const updatedGoal = applyCustomProperty(aiWidget, 'dailyGoal', '10');
+  assert.equal(updatedGoal.targetValue, 10);
+  assert.equal(updatedGoal.progressPercent, 40);
+
+  const updatedAccent = applyCustomProperty(updatedGoal, 'accent', '#22aa88');
+  assert.equal(updatedAccent.accentColor, '#22AA88');
+  assert.equal(updatedAccent.colorMode, 'custom');
+  assert.equal(getCustomPropValue(updatedAccent, 'mood', 'calm'), 'calm');
 });

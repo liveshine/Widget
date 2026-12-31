@@ -51,10 +51,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
@@ -66,12 +68,14 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -210,6 +214,8 @@ private fun WidgetStudioApp(
     var connectionState by remember { mutableStateOf<ConnectionResult?>(null) }
     var isTestingConnection by remember { mutableStateOf(false) }
     val installedVersionLabel = remember { AppUpdateChecker.currentVersionLabel(context) }
+    val installedSigningStatus = remember { AppUpdateChecker.signingStatusLabel(context) }
+    val isReleaseKeyInstalled = remember { AppUpdateChecker.isReleaseKeyInstalled(context) }
 
     // In-app GitHub Release updater state
     var latestBuildInfo by remember { mutableStateOf<LatestBuildInfo?>(null) }
@@ -218,6 +224,7 @@ private fun WidgetStudioApp(
     var isUpdating by remember { mutableStateOf(false) }
     var updateProgress by remember { mutableStateOf<UpdateDownloadProgress?>(null) }
     var pendingDownloadId by remember { mutableStateOf<Long?>(null) }
+    var signatureConflict by remember { mutableStateOf<UpdateResult.SignatureConflict?>(null) }
 
     // Poll GitHub latest release on open and every 15 minutes while active
     LaunchedEffect(Unit) {
@@ -250,11 +257,48 @@ private fun WidgetStudioApp(
                     pendingDownloadId = result.downloadId
                     snackbar.showSnackbar("Allow installing updates, then return here.")
                 }
+                is UpdateResult.SignatureConflict -> {
+                    pendingDownloadId = null
+                    signatureConflict = result
+                }
                 is UpdateResult.Failed -> {
                     snackbar.showSnackbar(result.message)
                 }
             }
         }
+    }
+
+    val activeConflict = signatureConflict
+    if (activeConflict != null) {
+        AlertDialog(
+            onDismissRequest = { signatureConflict = null },
+            title = { Text("One-time reinstall needed") },
+            text = {
+                Text(
+                    "Your installed copy uses an older signing key (${activeConflict.installedSha?.take(8) ?: "debug"}), " +
+                        "so Android won't overwrite it with the signed release (${activeConflict.incomingSha.take(8)}).\n\n" +
+                        "The new v${activeConflict.versionName} APK is safely saved in your Downloads folder as:\n" +
+                        "${activeConflict.fileName}\n\n" +
+                        "Uninstall this old copy once, then tap that file in Downloads to install. " +
+                        "All future updates will install automatically without conflicts."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        signatureConflict = null
+                        UpdaterManager.requestUninstallSelf(context)
+                    }
+                ) {
+                    Text("Uninstall old app")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { signatureConflict = null }) {
+                    Text("Later")
+                }
+            }
+        )
     }
 
     // Resume pending APK install once user grants "Install unknown apps" permission
@@ -545,6 +589,20 @@ private fun WidgetStudioApp(
                         scope.launch { snackbar.showSnackbar("Long-press home screen → Widgets → Widget Studio") }
                     }
                 },
+                onDuplicate = { original ->
+                    val copy = original.copy(
+                        id = "w_${System.currentTimeMillis()}_${(100..999).random()}",
+                        title = "${original.title} copy".take(46)
+                    )
+                    WidgetPreferences.saveLatest(context, copy)
+                    recent = WidgetPreferences.getRecent(context)
+                    latest = copy
+                    scope.launch {
+                        LinkGlanceWidget().updateAll(context)
+                        snackbar.showSnackbar("Duplicated ${original.title}")
+                    }
+                },
+                onNewWidget = { tab = 0 },
                 onDelete = { design ->
                     WidgetPreferences.deleteRecent(context, design.id)
                     recent = WidgetPreferences.getRecent(context)
@@ -578,6 +636,8 @@ private fun WidgetStudioApp(
                     settingsPrefs.edit().putString("gemini_effort", effort).apply()
                 },
                 installedVersionLabel = installedVersionLabel,
+                installedSigningStatus = installedSigningStatus,
+                isReleaseKeyInstalled = isReleaseKeyInstalled,
                 latestBuildInfo = latestBuildInfo,
                 isCheckingBuild = isCheckingBuild,
                 isUpdating = isUpdating,
@@ -1258,6 +1318,10 @@ private fun MiniWidgetCanvas(
     val compact = sizePreset == "2x1"
     val square = sizePreset == "2x2"
     val tall = sizePreset == "4x3"
+    val showEyebrow = activeDesign.customPropBool("showEyebrow", true)
+    val showSubtitle = activeDesign.customPropBool("showSubtitle", true)
+    val tightDensity = activeDesign.customPropValue("density", "cozy").equals("compact", ignoreCase = true)
+    val renderDesign = if (showSubtitle) activeDesign else activeDesign.copy(subtitle = "")
 
     val progressPct = activeDesign.progressPercent
     val animatedProgress by animateFloatAsState(
@@ -1304,10 +1368,16 @@ private fun MiniWidgetCanvas(
                 )
         ) {
             Column(
-                modifier = Modifier.padding(if (compact) 11.dp else if (square) 12.dp else 14.dp),
-                verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)
+                modifier = Modifier.padding(
+                    when {
+                        compact || tightDensity -> 10.dp
+                        square -> 12.dp
+                        else -> 14.dp
+                    }
+                ),
+                verticalArrangement = Arrangement.spacedBy(if (compact || tightDensity) 4.dp else 8.dp)
             ) {
-                if (!compact && activeDesign.kind != "image") {
+                if (!compact && activeDesign.kind != "image" && (showEyebrow || (previewKind == "list" && activeDesign.items.isNotEmpty()) || (activeDesign.liveSource != WidgetDesign.LIVE_NONE && latest != null))) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1325,15 +1395,17 @@ private fun MiniWidgetCanvas(
                                     modifier = Modifier.size(20.dp).clip(RoundedCornerShape(6.dp))
                                 )
                             }
-                            Surface(shape = RoundedCornerShape(999.dp), color = tileBg, contentColor = accentColor) {
-                                Text(
-                                    activeDesign.eyebrow.ifBlank { activeDesign.visualStyle.replaceFirstChar { it.uppercase() } },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                                )
+                            if (showEyebrow) {
+                                Surface(shape = RoundedCornerShape(999.dp), color = tileBg, contentColor = accentColor) {
+                                    Text(
+                                        activeDesign.eyebrow.ifBlank { activeDesign.visualStyle.replaceFirstChar { it.uppercase() } },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
                         }
                         if (previewKind == "list" && activeDesign.items.isNotEmpty()) {
@@ -1440,9 +1512,9 @@ private fun MiniWidgetCanvas(
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(activeDesign.title, style = if (tall) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium, maxLines = if (tall) 2 else 1, overflow = TextOverflow.Ellipsis)
                                         if (!compact) {
-                                            Text(activeDesign.metricLabel.ifBlank { activeDesign.subtitle }, style = MaterialTheme.typography.bodySmall, color = accentColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            if (tall && activeDesign.subtitle.isNotBlank()) {
-                                                Text(activeDesign.subtitle, style = MaterialTheme.typography.labelSmall, color = mutedColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text(renderDesign.metricLabel.ifBlank { renderDesign.subtitle }, style = MaterialTheme.typography.bodySmall, color = accentColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            if (tall && renderDesign.subtitle.isNotBlank()) {
+                                                Text(renderDesign.subtitle, style = MaterialTheme.typography.labelSmall, color = mutedColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                             }
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                 Surface(onClick = { onQuickUpdate(activeDesign.adjustProgress(-1)) }, shape = RoundedCornerShape(999.dp), color = tileBg, contentColor = fgColor) {
@@ -1530,7 +1602,7 @@ private fun MiniWidgetCanvas(
                                             color = accentColor
                                         )
                                         if (!compact) {
-                                            Text(activeDesign.metricLabel.ifBlank { activeDesign.subtitle }, style = MaterialTheme.typography.bodySmall, color = fgColor, maxLines = if (tall) 2 else 1, overflow = TextOverflow.Ellipsis)
+                                            Text(renderDesign.metricLabel.ifBlank { renderDesign.subtitle }, style = MaterialTheme.typography.bodySmall, color = fgColor, maxLines = if (tall) 2 else 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                     if (!compact && activeDesign.liveSource != WidgetDesign.LIVE_NONE && latest != null) {
@@ -1556,7 +1628,7 @@ private fun MiniWidgetCanvas(
                                         Text(nowTime, style = (if (compact) MaterialTheme.typography.headlineMedium else if (tall) MaterialTheme.typography.displayMedium else MaterialTheme.typography.displaySmall).copy(fontWeight = FontWeight.Bold), color = fgColor)
                                         Text(nowDate, style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.SemiBold)
                                     }
-                                    if (!compact) {
+                                    if (!compact && showSubtitle) {
                                         Surface(shape = RoundedCornerShape(14.dp), color = tileBg, contentColor = accentColor) {
                                             Text(activeDesign.subtitle.ifBlank { "Focus" }, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
                                         }
@@ -1694,6 +1766,8 @@ private fun LibraryScreen(
     onSaveEdited: (WidgetDesign) -> Unit,
     onRefreshLive: (WidgetDesign) -> Unit,
     onPin: (WidgetDesign) -> Unit,
+    onDuplicate: (WidgetDesign) -> Unit,
+    onNewWidget: () -> Unit,
     onDelete: (WidgetDesign) -> Unit,
     onRestoreExamples: () -> Unit
 ) {
@@ -1701,7 +1775,7 @@ private fun LibraryScreen(
     var editingDraft by remember { mutableStateOf<WidgetDesign?>(null) }
 
     val activeEditor = editingDraft
-    if (activeEditor != null && activeEditor.createdByAi) {
+    if (activeEditor != null) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -1727,11 +1801,11 @@ private fun LibraryScreen(
                             ) {
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = scheme.primaryContainer,
-                                    contentColor = scheme.onPrimaryContainer
+                                    color = if (activeEditor.createdByAi) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                                    contentColor = if (activeEditor.createdByAi) scheme.onPrimaryContainer else scheme.onSurfaceVariant
                                 ) {
                                     Text(
-                                        "AI widget",
+                                        if (activeEditor.createdByAi) "AI widget" else "Starter",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
@@ -1847,6 +1921,30 @@ private fun LibraryScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    "${designs.size} ${if (designs.size == 1) "widget" else "widgets"}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = scheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FilledTonalButton(
+                    onClick = onNewWidget,
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("New", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
         items(designs, key = { it.id }) { design ->
             val isActive = design.id == activeId
             val bitmap = rememberWidgetBitmap(design)
@@ -1926,6 +2024,9 @@ private fun LibraryScreen(
                                 color = scheme.onSurfaceVariant
                             )
                         }
+                        IconButton(onClick = { onDuplicate(design) }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate widget", tint = scheme.onSurfaceVariant, modifier = Modifier.size(17.dp))
+                        }
                         IconButton(onClick = { onDelete(design) }, modifier = Modifier.size(34.dp)) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete widget", tint = scheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
                         }
@@ -1947,21 +2048,19 @@ private fun LibraryScreen(
                             modifier = Modifier.height(36.dp)
                         ) { Text(if (isActive) "Active" else "Use", fontWeight = FontWeight.SemiBold) }
 
-                        if (design.createdByAi) {
-                            FilledTonalButton(
-                                onClick = { editingDraft = design },
-                                shape = RoundedCornerShape(999.dp),
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = scheme.surfaceContainerHigh,
-                                    contentColor = scheme.onSurface
-                                ),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                modifier = Modifier.height(36.dp)
-                            ) {
-                                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("Edit", fontWeight = FontWeight.SemiBold)
-                            }
+                        FilledTonalButton(
+                            onClick = { editingDraft = design },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = scheme.surfaceContainerHigh,
+                                contentColor = scheme.onSurface
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            modifier = Modifier.height(36.dp)
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Edit", fontWeight = FontWeight.SemiBold)
                         }
 
                         Spacer(Modifier.weight(1f))
@@ -2038,9 +2137,141 @@ private fun CustomizeWidgetCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Rounded.Tune, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(18.dp))
-                    Text("Customize AI widget", style = MaterialTheme.typography.titleMedium)
+                    Text("Customize widget", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(design.sizePreset, style = MaterialTheme.typography.labelSmall, color = scheme.primary, fontWeight = FontWeight.SemiBold)
+            }
+
+            val customProps = design.effectiveCustomProps()
+            if (customProps.isNotEmpty()) {
+                val quickTints = listOf("#A5D0BC", "#A9BAFA", "#E8AE96", "#EBC475", "#3B6352", "#F28B82")
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(scheme.surfaceContainerHigh.copy(alpha = 0.6f))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        if (design.customProps.isNotEmpty()) "Widget properties (AI)" else "Widget properties",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    customProps.forEach { prop ->
+                        when (prop.type) {
+                            CustomProperty.TYPE_TOGGLE -> {
+                                val checked = prop.value.equals("true", ignoreCase = true) || prop.value == "1" || prop.value.equals("yes", ignoreCase = true)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(prop.label, style = MaterialTheme.typography.bodySmall, color = scheme.onSurface, modifier = Modifier.weight(1f))
+                                    Switch(
+                                        checked = checked,
+                                        onCheckedChange = { next ->
+                                            onChange(design.applyCustomProp(prop.key, if (next) "true" else "false"))
+                                        }
+                                    )
+                                }
+                            }
+                            CustomProperty.TYPE_CHOICE -> {
+                                val choices = prop.options.ifEmpty { listOf("cozy", "compact") }
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(prop.label, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(choices) { choice ->
+                                            val active = prop.value.equals(choice, ignoreCase = true)
+                                            Surface(
+                                                onClick = { onChange(design.applyCustomProp(prop.key, choice)) },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = if (active) scheme.primary else scheme.surfaceContainerHigh,
+                                                contentColor = if (active) scheme.onPrimary else scheme.onSurfaceVariant
+                                            ) {
+                                                Text(
+                                                    choice.replaceFirstChar { it.uppercase() },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            CustomProperty.TYPE_COLOR -> {
+                                val palette = (listOf(prop.value) + quickTints)
+                                    .filter { it.matches(Regex("^#[0-9A-Fa-f]{6}$")) }
+                                    .distinctBy { it.lowercase() }
+                                    .take(7)
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(prop.label, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                                        Text(prop.value, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        palette.forEach { hex ->
+                                            val selected = prop.value.equals(hex, ignoreCase = true)
+                                            Surface(
+                                                onClick = { onChange(design.applyCustomProp(prop.key, hex)) },
+                                                shape = CircleShape,
+                                                color = Color(android.graphics.Color.parseColor(hex)),
+                                                border = if (selected) BorderStroke(2.dp, scheme.onSurface) else BorderStroke(1.dp, scheme.outlineVariant),
+                                                modifier = Modifier.size(26.dp)
+                                            ) {}
+                                        }
+                                    }
+                                }
+                            }
+                            CustomProperty.TYPE_NUMBER -> {
+                                val num = prop.value.toDoubleOrNull()?.toInt() ?: 0
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(prop.label, style = MaterialTheme.typography.bodySmall, color = scheme.onSurface, modifier = Modifier.weight(1f))
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Surface(
+                                            onClick = { onChange(design.applyCustomProp(prop.key, (num - 1).coerceAtLeast(0).toString())) },
+                                            shape = CircleShape,
+                                            color = scheme.surfaceContainerHigh,
+                                            contentColor = scheme.onSurface
+                                        ) {
+                                            Icon(Icons.Rounded.Remove, contentDescription = "Decrease", modifier = Modifier.padding(6.dp).size(15.dp))
+                                        }
+                                        Text(num.toString(), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = scheme.onSurface)
+                                        Surface(
+                                            onClick = { onChange(design.applyCustomProp(prop.key, (num + 1).toString())) },
+                                            shape = CircleShape,
+                                            color = scheme.primaryContainer,
+                                            contentColor = scheme.onPrimaryContainer
+                                        ) {
+                                            Icon(Icons.Rounded.Add, contentDescription = "Increase", modifier = Modifier.padding(6.dp).size(15.dp))
+                                        }
+                                    }
+                                }
+                            }
+                            else -> {
+                                TextField(
+                                    value = prop.value,
+                                    onValueChange = { onChange(design.applyCustomProp(prop.key, it.take(96))) },
+                                    label = { Text(prop.label, fontSize = 11.sp) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = fieldColors,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -2376,6 +2607,8 @@ private fun SettingsScreen(
     onSelectModel: (String) -> Unit,
     onSelectEffort: (String) -> Unit,
     installedVersionLabel: String,
+    installedSigningStatus: String,
+    isReleaseKeyInstalled: Boolean,
     latestBuildInfo: LatestBuildInfo?,
     isCheckingBuild: Boolean,
     isUpdating: Boolean,
@@ -2677,6 +2910,11 @@ private fun SettingsScreen(
                                 "Installed: $installedVersionLabel",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant
+                            )
+                            Text(
+                                installedSigningStatus,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isReleaseKeyInstalled) scheme.primary else scheme.error
                             )
                         }
                     }

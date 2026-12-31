@@ -178,19 +178,27 @@ jobs:
             -out "$GITHUB_WORKSPACE/app-signing.p12" \
             -pass env:WIDGETS_KEYSTORE_PASSWORD
           test -s "$GITHUB_WORKSPACE/app-signing.p12"
-          FINGERPRINT="$(keytool -list -v -keystore "$GITHUB_WORKSPACE/app-signing.p12" -storetype PKCS12 -alias widgetstudio -storepass "$WIDGETS_KEYSTORE_PASSWORD" | grep -m1 'SHA256:' || true)"
+          FINGERPRINT="$(keytool -list -v -keystore "$GITHUB_WORKSPACE/app-signing.p12" -storetype PKCS12 -alias widgetstudio -storepass "$WIDGETS_KEYSTORE_PASSWORD" | grep -m1 'SHA256:' | sed 's/.*SHA256:[[:space:]]*//' | tr -d ':' | tr 'A-F' 'a-f' || true)"
+          EXPECTED="78585d643e2751c6c332b93401a9c0d3987426c02bf1dca79560950a8576fa05"
+          if [ -n "$FINGERPRINT" ] && [ "$FINGERPRINT" != "$EXPECTED" ]; then
+            echo "::error::Signing key mismatch! Expected ${EXPECTED} but got ${FINGERPRINT}. Aborting so updates never conflict."
+            exit 1
+          fi
           echo "Signing key verified: ${FINGERPRINT:-OK}"
       - name: Assemble debug APK
         run: gradle assembleDebug
       - name: Name debug APK uniquely
+        if: env.WIDGETS_KEYSTORE_PASSWORD == ''
         shell: bash
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk "app/build/outputs/apk/debug/${{ steps.meta.outputs.apk_base }}-debug.apk"
-      - uses: actions/upload-artifact@v4
+          cp app/build/outputs/apk/debug/app-debug.apk "app/build/outputs/apk/debug/${{ steps.meta.outputs.apk_base }}-UNSIGNED-DEBUG.apk"
+      - name: Upload debug artifact (only when signing secret is missing)
+        if: env.WIDGETS_KEYSTORE_PASSWORD == ''
+        uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.meta.outputs.artifact_name }}
-          path: app/build/outputs/apk/debug/${{ steps.meta.outputs.apk_base }}-debug.apk
-          retention-days: 14
+          name: ${{ steps.meta.outputs.artifact_name }}-UNSIGNED-DEBUG
+          path: app/build/outputs/apk/debug/${{ steps.meta.outputs.apk_base }}-UNSIGNED-DEBUG.apk
+          retention-days: 7
       - name: Record build version tag
         if: github.event_name != 'pull_request' && env.WIDGETS_KEYSTORE_PASSWORD == ''
         env:
@@ -215,6 +223,13 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/${{ steps.meta.outputs.apk_base }}.apk"
           cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/widget-studio.apk
           echo "hash=$(sha256sum app/build/outputs/apk/release/widget-studio.apk | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+      - name: Upload signed release APK artifact
+        if: env.WIDGETS_KEYSTORE_PASSWORD != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: widget-studio-signed-${{ steps.meta.outputs.tag_name }}-b${{ github.run_number }}-${{ steps.meta.outputs.short_sha }}
+          path: app/build/outputs/apk/release/${{ steps.meta.outputs.apk_base }}.apk
+          retention-days: 14
       - name: Publish latest release
         if: github.event_name != 'pull_request' && env.WIDGETS_KEYSTORE_PASSWORD != ''
         uses: softprops/action-gh-release@v3
@@ -225,6 +240,7 @@ jobs:
             VERSION_CODE=${{ github.run_number }}
             VERSION_NAME=${{ steps.meta.outputs.version_name }}
             SHA256=${{ steps.sha.outputs.hash }}
+            SIGNING_CERT_SHA256=78585d643e2751c6c332b93401a9c0d3987426c02bf1dca79560950a8576fa05
             Material 3 + Dynamic Color release ${{ steps.meta.outputs.tag_name }} (Build ${{ github.run_number }}, ${{ steps.meta.outputs.short_sha }}).
           files: |
             app/build/outputs/apk/release/widget-studio.apk

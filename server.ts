@@ -124,6 +124,29 @@ const WIDGET_RESPONSE_SCHEMA = {
       type: 'string',
       description: 'Use the provided preview image URL verbatim or empty string. Never invent URLs.',
     },
+    customProps: {
+      type: 'array',
+      description: '4 to 8 tailored customization controls so the user can edit this widget later in Library without calling AI again.',
+      items: {
+        type: 'object',
+        properties: {
+          key: { type: 'string', description: 'Unique short camelCase key (e.g. "dailyGoal", "showEyebrow", "density", "accentColor").' },
+          label: { type: 'string', description: 'Friendly human label shown in Library editor (max 28 chars).' },
+          type: { type: 'string', enum: ['text', 'number', 'toggle', 'choice', 'color'], description: 'Control type.' },
+          value: { type: 'string', description: 'Initial value encoded as string ("true"/"false" for toggle, #RRGGBB for color, digits for number).' },
+          options: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '2 to 5 choices when type is "choice"; empty array otherwise.',
+          },
+          field: {
+            type: 'string',
+            description: 'Live binding target if mapped: title, subtitle, eyebrow, buttonLabel, metricValue, metricLabel, backgroundColor, textColor, accentColor, visualStyle, cornerStyle, sizePreset, liveCity, currentValue, targetValue, stepSize, showEyebrow, showSubtitle, density, or empty string.',
+          },
+        },
+        required: ['key', 'label', 'type', 'value', 'options', 'field'],
+      },
+    },
     designNotes: {
       type: 'string',
       description: 'One concise sentence explaining the layout and tweak option (max 140 chars).',
@@ -149,6 +172,7 @@ const WIDGET_RESPONSE_SCHEMA = {
     'textColor',
     'accentColor',
     'imageUrl',
+    'customProps',
     'designNotes',
   ],
 };
@@ -159,6 +183,7 @@ Design crisp, layered Bento, interactive, and customizable Android 15 home-scree
 Design & Aesthetic Principles:
 - Prefer the 6 interactive templates: "progress" (ring with −/+ buttons), "list" (tap-to-check rows), "metric" (hero stat + optional live feed/sparkline), "clock" (live TextClock + focus chip), "calendar" (date block + agenda tiles), and "actions" (2x2 Bento shortcut grid).
 - Modular editable design: populate eyebrow, title, subtitle, buttonLabel, visualStyle, currentValue, targetValue, stepSize, liveSource, metricValue, metricLabel, and items cleanly so the user can tweak them manually without calling AI again.
+- ALWAYS populate customProps with 4 to 8 thoughtful, widget-specific controls (include showEyebrow toggle, showSubtitle toggle, density choice ["cozy","compact"], accentColor color, plus widget-specific controls bound to field like targetValue, stepSize, liveCity, metricValue, metricLabel, buttonLabel, visualStyle, or cornerStyle) so users can customize everything later in Library with zero AI calls.
 - Pick visualStyle deliberately: "bento" for habits/checklists/calendar, "glass" for weather/live feeds, "bold" for high-contrast shortcut hubs, "minimal" for quiet typography.
 - Never fabricate live data, fake times, fake metrics, or made-up URLs. If the user asks for live weather, BTC/crypto, EUR/USD, or daily quote, set liveSource accordingly ("weather", "crypto", "fx", "quote").
 - For clock widgets: leave time blank in text fields (the device renders live clock).

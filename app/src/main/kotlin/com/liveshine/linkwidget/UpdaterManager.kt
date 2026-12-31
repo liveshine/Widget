@@ -12,6 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 
 data class UpdateDownloadProgress(
     val downloadedBytes: Long = 0L,
@@ -23,6 +25,12 @@ data class UpdateDownloadProgress(
 sealed class UpdateResult {
     data class InstalledPromptOpened(val downloadId: Long) : UpdateResult()
     data class NeedsInstallPermission(val downloadId: Long) : UpdateResult()
+    data class SignatureConflict(
+        val fileName: String,
+        val versionName: String,
+        val installedSha: String?,
+        val incomingSha: String
+    ) : UpdateResult()
     data class Failed(val message: String) : UpdateResult()
 }
 
@@ -50,8 +58,12 @@ object UpdaterManager {
                 .replace(Regex("[^A-Za-z0-9._-]"), "-")
                 .ifBlank { update.versionCode.toString() }
             val fileName = "widget-studio-v$safeVer-b${update.versionCode}.apk"
-            val targetFile = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), fileName)
-            if (targetFile.exists()) targetFile.delete()
+            val publicTarget = try {
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), fileName)
+            } catch (_: Exception) {
+                null
+            }
+            val appTarget = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), fileName)
 
             withContext(Dispatchers.Main) {
                 onProgress(UpdateDownloadProgress(status = "Starting download…"))
@@ -60,12 +72,23 @@ object UpdaterManager {
             val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val request = DownloadManager.Request(Uri.parse(update.downloadUrl))
                 .setTitle("Widget Studio v$safeVer")
-                .setDescription("Downloading version v$safeVer")
+                .setDescription("Saved in Downloads so it stays safe if you reinstall")
                 .setMimeType("application/vnd.android.package-archive")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setAllowedOverMetered(true)
                 .setAllowedOverRoaming(false)
-                .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
+
+            // Save to public Downloads/ so the APK survives uninstalling an older debug-signed app.
+            val savedToPublic = try {
+                if (publicTarget != null && publicTarget.exists()) publicTarget.delete()
+                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                true
+            } catch (_: Exception) {
+                if (appTarget.exists()) appTarget.delete()
+                request.setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
+                false
+            }
+            val fallbackFile = if (savedToPublic) publicTarget else appTarget
 
             val downloadId = try {
                 manager.enqueue(request)
@@ -121,40 +144,94 @@ object UpdaterManager {
                 return@withContext UpdateResult.Failed("Download failed (${formatReason(reason)}). Try again.")
             }
 
-            if (!update.sha256.isNullOrBlank() && targetFile.exists()) {
-                withContext(Dispatchers.Main) {
-                    onProgress(
-                        UpdateDownloadProgress(
-                            downloadedBytes = targetFile.length(),
-                            totalBytes = targetFile.length(),
-                            percent = 100,
-                            status = "Verifying checksum…"
+            // Copy to a temporary cache file via DownloadManager FD for reliable checksum + signing check on Android 8-15.
+            val verifyFile = File(context.cacheDir, "verify_update.apk")
+            if (verifyFile.exists()) verifyFile.delete()
+            val copiedOk = try {
+                manager.openDownloadedFile(downloadId)?.use { pfd ->
+                    FileInputStream(pfd.fileDescriptor).use { input ->
+                        FileOutputStream(verifyFile).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                }
+                verifyFile.exists() && verifyFile.length() > 0L
+            } catch (_: Exception) {
+                false
+            }
+            val inspectFile = when {
+                copiedOk -> verifyFile
+                fallbackFile != null && fallbackFile.exists() -> fallbackFile
+                else -> null
+            }
+
+            try {
+                if (inspectFile != null) {
+                    if (!update.sha256.isNullOrBlank()) {
+                        withContext(Dispatchers.Main) {
+                            onProgress(
+                                UpdateDownloadProgress(
+                                    downloadedBytes = inspectFile.length(),
+                                    totalBytes = inspectFile.length(),
+                                    percent = 100,
+                                    status = "Verifying checksum…"
+                                )
+                            )
+                        }
+                        val valid = AppUpdateChecker.verifySha256(inspectFile, update.sha256)
+                        if (!valid) {
+                            manager.remove(downloadId)
+                            return@withContext UpdateResult.Failed("Update checksum mismatch. Download cancelled.")
+                        }
+                    }
+
+                    // Pre-check signing certificate so users never hit the cryptic Android package-conflict dialog.
+                    val installedSha = AppUpdateChecker.installedSigningSha256(context)
+                    val incomingSha = AppUpdateChecker.archiveSigningSha256(context, inspectFile)
+                    if (incomingSha != null && installedSha != null && !installedSha.equals(incomingSha, ignoreCase = true)) {
+                        return@withContext UpdateResult.SignatureConflict(
+                            fileName = fileName,
+                            versionName = safeVer,
+                            installedSha = installedSha,
+                            incomingSha = incomingSha
                         )
-                    )
+                    }
                 }
-                val valid = AppUpdateChecker.verifySha256(targetFile, update.sha256)
-                if (!valid) {
-                    targetFile.delete()
-                    return@withContext UpdateResult.Failed("Update checksum mismatch. Download cancelled.")
-                }
+            } finally {
+                if (verifyFile.exists()) verifyFile.delete()
             }
 
             withContext(Dispatchers.Main) {
                 onProgress(
                     UpdateDownloadProgress(
-                        downloadedBytes = targetFile.length().takeIf { it > 0L } ?: downloaded,
-                        totalBytes = targetFile.length().takeIf { it > 0L } ?: total,
+                        downloadedBytes = fallbackFile?.length()?.takeIf { it > 0L } ?: downloaded,
+                        totalBytes = fallbackFile?.length()?.takeIf { it > 0L } ?: total,
                         percent = 100,
                         status = "Opening Android installer…"
                     )
                 )
             }
 
-            openInstaller(context, downloadId, targetFile)
+            openInstaller(context, downloadId, fallbackFile)
         }
 
     fun canInstallUnknownApps(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
+
+    fun requestUninstallSelf(context: Context) {
+        val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:${context.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            // Fallback to App Info screen
+            val appInfo = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(appInfo)
+        }
+    }
 
     fun openInstaller(context: Context, downloadId: Long, fallbackFile: File? = null): UpdateResult {
         if (!canInstallUnknownApps(context)) {
@@ -167,14 +244,20 @@ object UpdaterManager {
         }
 
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        val apkUri: Uri? = if (fallbackFile != null && fallbackFile.exists()) {
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", fallbackFile)
+        val apkUri: Uri? = manager.getUriForDownloadedFile(downloadId) ?: if (
+            fallbackFile != null && fallbackFile.exists()
+        ) {
+            try {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", fallbackFile)
+            } catch (_: Exception) {
+                null
+            }
         } else {
-            manager.getUriForDownloadedFile(downloadId)
+            null
         }
 
         if (apkUri == null) {
-            return UpdateResult.Failed("Downloaded APK could not be opened. Try again.")
+            return UpdateResult.Failed("Downloaded APK could not be opened. Open Downloads and tap the file.")
         }
 
         val installIntent = Intent(Intent.ACTION_VIEW).apply {

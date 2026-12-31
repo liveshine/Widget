@@ -136,9 +136,33 @@ export default function App() {
   };
 
   const handleGenerated = (design: WidgetDesign) => {
-    const aiDesign: WidgetDesign = { ...design, createdByAi: true };
+    const uniqueId =
+      library.some((item) => item.id === design.id)
+        ? `w-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+        : design.id;
+    const aiDesign: WidgetDesign = { ...design, id: uniqueId, createdByAi: true };
     setActiveDesign(aiDesign);
-    setLibrary((prev) => [aiDesign, ...prev.filter((item) => item.id !== aiDesign.id)]);
+    setLibrary((prev) => [aiDesign, ...prev]);
+  };
+
+  const handleDuplicateWidget = (item: WidgetDesign) => {
+    const copy: WidgetDesign = {
+      ...item,
+      id: `w-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      title: `${item.title} copy`.slice(0, 46),
+      items: [...item.items],
+      checkedItems: [...(item.checkedItems ?? [])],
+      sparkline: [...(item.sparkline ?? [])],
+      actions: item.actions.map((a) => ({ ...a })),
+      customProps: (item.customProps ?? []).map((p) => ({
+        ...p,
+        ...(p.options ? { options: [...p.options] } : {}),
+      })),
+      updatedAt: Date.now(),
+    };
+    setLibrary((prev) => [copy, ...prev]);
+    setActiveDesign(copy);
+    notify(`Duplicated "${item.title}"`);
   };
 
   const handleDelete = (id: string) => {
@@ -190,6 +214,7 @@ export default function App() {
             onChangeSeed={(hex) => setThemePrefs((prev) => ({ ...prev, seed: hex }))}
             onToggleDark={() => setThemePrefs((prev) => ({ ...prev, dark: !prev.dark }))}
             onSelectFromLibrary={(design) => setActiveDesign(design)}
+            onDuplicateWidget={handleDuplicateWidget}
             onDeleteFromLibrary={handleDelete}
             onRestoreExamples={handleRestoreExamples}
             onGenerated={handleGenerated}

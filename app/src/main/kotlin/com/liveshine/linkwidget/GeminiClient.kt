@@ -164,25 +164,36 @@ object GeminiClient {
                 .put("textColor", JSONObject().put("type", "STRING"))
                 .put("accentColor", JSONObject().put("type", "STRING"))
                 .put("imageUrl", JSONObject().put("type", "STRING"))
+                .put("customProps", JSONObject().put("type", "ARRAY").put("items",
+                    JSONObject().put("type", "OBJECT").put("properties", JSONObject()
+                        .put("key", JSONObject().put("type", "STRING"))
+                        .put("label", JSONObject().put("type", "STRING"))
+                        .put("type", JSONObject().put("type", "STRING"))
+                        .put("value", JSONObject().put("type", "STRING"))
+                        .put("options", JSONObject().put("type", "ARRAY").put("items", JSONObject().put("type", "STRING")))
+                        .put("field", JSONObject().put("type", "STRING"))
+                    ).put("required", JSONArray(listOf("key", "label", "type", "value", "options", "field")))
+                ))
                 .put("designNotes", JSONObject().put("type", "STRING"))
             )
             .put("required", JSONArray(listOf(
                 "kind", "visualStyle", "eyebrow", "title", "subtitle", "metricValue", "metricLabel",
                 "progressPercent", "currentValue", "targetValue", "stepSize", "liveSource",
                 "items", "actions", "buttonLabel",
-                "backgroundColor", "textColor", "accentColor", "imageUrl", "designNotes"
+                "backgroundColor", "textColor", "accentColor", "imageUrl", "customProps", "designNotes"
             )))
 
         val systemInstruction = """
             You are a senior Android Material 3 and Jetpack Glance widget designer.
             Craft modern, layered Bento, interactive home-screen widgets for Android 15 / Material You.
-            Return ONLY one valid JSON object with keys: kind, visualStyle, eyebrow, title, subtitle, metricValue, metricLabel, progressPercent, currentValue, targetValue, stepSize, liveSource, items, actions, buttonLabel, backgroundColor, textColor, accentColor, imageUrl, designNotes.
+            Return ONLY one valid JSON object with keys: kind, visualStyle, eyebrow, title, subtitle, metricValue, metricLabel, progressPercent, currentValue, targetValue, stepSize, liveSource, items, actions, buttonLabel, backgroundColor, textColor, accentColor, imageUrl, customProps, designNotes.
             Rules:
             - Prefer the 6 interactive templates: progress, list, metric, clock, calendar, actions. Only use text/image/media if explicitly asked.
             - visualStyle must be one of: bento, glass, bold, minimal.
             - liveSource must be one of: none, weather, crypto, fx, quote (set weather/crypto/fx/quote only if user wants live auto-updating data).
             - For progress/habit widgets, provide realistic targetValue (e.g. 8 glasses, 100%, 30 mins), currentValue, stepSize (e.g. 1 or 10), and matching progressPercent so the home-screen -/+ buttons work immediately!
             - For list widgets, supply 3-4 concise checkable tasks in items so users can tick/untick them right on the home screen.
+            - ALWAYS include 4 to 8 customProps entries so the user can customize this widget later in Library without calling AI again. Each item has: key (short camelCase), label (friendly label), type (text, number, toggle, choice, or color), value (string; "true"/"false" for toggle, #RRGGBB for color), options (2-5 strings for choice, else []), and field (one of: title, subtitle, eyebrow, buttonLabel, metricValue, metricLabel, backgroundColor, textColor, accentColor, visualStyle, cornerStyle, sizePreset, liveCity, currentValue, targetValue, stepSize, showEyebrow, showSubtitle, density, or ""). Include showEyebrow toggle, showSubtitle toggle, density choice ["cozy","compact"], accentColor color, plus widget-specific controls.
             - Modular editable design: keep eyebrow, title, subtitle, buttonLabel short and independent for zero-AI tweaking later.
             - Natural Sentence case or Title Case; avoid shouting ALL CAPS.
             - For clock widgets, omit time numbers because Android TextClock renders live time.
@@ -463,6 +474,7 @@ object GeminiClient {
             liveSource = if (rawLive in WidgetDesign.LIVE_SOURCES) rawLive else WidgetDesign.LIVE_NONE,
             items = items,
             actions = actions,
+            customProps = WidgetDesign.sanitizeCustomPropsJson(json.optJSONArray("customProps")),
             designNotes = json.optString("designNotes").take(160),
             createdByAi = true
         )

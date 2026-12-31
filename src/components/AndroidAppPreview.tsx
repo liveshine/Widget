@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
   Download,
   Image as ImageIcon,
   Info,
@@ -21,6 +22,7 @@ import {
   Moon,
   Palette,
   Pencil,
+  Plus,
   RefreshCw,
   Settings,
   ShieldCheck,
@@ -40,12 +42,15 @@ import {
   type WallpaperPreset,
 } from '../utils/materialTheme';
 import {
+  applyCustomProperty,
+  effectiveCustomProps,
   isSafeWebUrl,
   LIVE_SOURCES,
   normalizeUrl,
   TEMPLATE_CATALOG,
   VISUAL_STYLES,
   type CornerStyle,
+  type CustomProperty,
   type LiveSource,
   type TemplateHint,
   type VisualStyle,
@@ -71,6 +76,7 @@ interface AndroidAppPreviewProps {
   onToggleDark: () => void;
   onSelectFromLibrary: (design: WidgetDesign) => void;
   onUpdateWidgetById: (id: string, patch: Partial<WidgetDesign>) => void;
+  onDuplicateWidget: (design: WidgetDesign) => void;
   onDeleteFromLibrary: (id: string) => void;
   onRestoreExamples: () => void;
   onGenerated: (design: WidgetDesign) => void;
@@ -223,6 +229,7 @@ export function AndroidAppPreview({
   onToggleDark,
   onSelectFromLibrary,
   onUpdateWidgetById,
+  onDuplicateWidget,
   onDeleteFromLibrary,
   onRestoreExamples,
   onGenerated,
@@ -547,17 +554,18 @@ export function AndroidAppPreview({
   };
 
   const handleOpenEditor = (item: WidgetDesign) => {
-    if (!item.createdByAi) return;
     setEditingDraft({
       ...item,
       items: [...item.items],
       checkedItems: [...(item.checkedItems ?? [])],
       sparkline: [...(item.sparkline ?? [])],
+      actions: (item.actions ?? []).map((a) => ({ ...a })),
+      customProps: item.customProps ? item.customProps.map((p) => ({ ...p, options: p.options ? [...p.options] : undefined })) : undefined,
     });
   };
 
   const handleSaveEditor = () => {
-    if (!editingDraft || !editingDraft.createdByAi) return;
+    if (!editingDraft) return;
     const syncedChecked = editingDraft.items.map((_, idx) =>
       Boolean(editingDraft.checkedItems?.[idx])
     );
@@ -584,11 +592,234 @@ export function AndroidAppPreview({
       textColor: editingDraft.textColor,
       accentColor: editingDraft.accentColor,
       imageUrl: editingDraft.imageUrl,
-      createdByAi: true,
+      customProps: editingDraft.customProps,
+      createdByAi: editingDraft.createdByAi,
     };
     onUpdateWidgetById(editingDraft.id, patch);
     setEditingDraft(null);
     showPhoneToast(`Saved ${editingDraft.title}`);
+  };
+
+  const QUICK_PROP_COLORS = ['#A5D0BC', '#A9BAFA', '#E8AE96', '#EBC475', '#3B6352', '#F28B82'];
+
+  const renderCustomPropsEditor = (
+    target: WidgetDesign,
+    onSetProp: (propKey: string, nextValue: string) => void,
+    variant: 'phone' | 'inspector'
+  ) => {
+    const propsList: CustomProperty[] = effectiveCustomProps(target);
+    if (propsList.length === 0) return null;
+    const isAiProps = Boolean(target.createdByAi && target.customProps && target.customProps.length > 0);
+    const isPhone = variant === 'phone';
+    return (
+      <div
+        data-testid={isPhone ? 'apk-custom-props-section' : 'inspector-custom-props-section'}
+        className={
+          isPhone
+            ? 'flex flex-col gap-2.5 rounded-2xl p-2.5'
+            : 'flex flex-col gap-2.5 rounded-2xl border border-m3-outline-variant/60 bg-m3-surface p-3.5 sm:col-span-2'
+        }
+        style={isPhone ? { backgroundColor: `${scheme.surfaceHigh}99` } : undefined}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className={isPhone ? 'text-[10px] font-semibold' : 'text-[11px] font-semibold text-m3-primary'}
+            style={isPhone ? { color: scheme.primary } : undefined}
+          >
+            {isAiProps ? 'Widget properties (AI)' : 'Widget properties'}
+          </span>
+          <span
+            className={isPhone ? 'text-[9px]' : 'text-[10px] text-m3-on-surface-variant'}
+            style={isPhone ? { color: scheme.onSurfaceVariant } : undefined}
+          >
+            Editable offline
+          </span>
+        </div>
+        <div className="flex flex-col gap-2.5">
+          {propsList.map((prop) => {
+            if (prop.type === 'toggle') {
+              const checked =
+                prop.value.toLowerCase() === 'true' ||
+                prop.value === '1' ||
+                prop.value.toLowerCase() === 'yes';
+              return (
+                <div key={prop.key} className="flex items-center justify-between gap-3">
+                  <span
+                    className={isPhone ? 'text-[11px] font-medium' : 'text-xs font-medium text-m3-on-surface'}
+                    style={isPhone ? { color: scheme.onSurface } : undefined}
+                  >
+                    {prop.label}
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={checked}
+                    data-testid={`${isPhone ? 'apk' : 'inspector'}-prop-${prop.key}`}
+                    onClick={() => onSetProp(prop.key, checked ? 'false' : 'true')}
+                    className="relative h-6 w-10 shrink-0 rounded-full transition-colors"
+                    style={{
+                      backgroundColor: checked ? scheme.primary : scheme.surfaceHigh,
+                      border: `1px solid ${checked ? scheme.primary : `${scheme.outlineVariant}88`}`,
+                    }}
+                  >
+                    <span
+                      className="absolute top-0.5 h-4.5 w-4.5 rounded-full transition-all"
+                      style={{
+                        left: checked ? '18px' : '2px',
+                        backgroundColor: checked ? scheme.onPrimary : scheme.onSurfaceVariant,
+                      }}
+                    />
+                  </button>
+                </div>
+              );
+            }
+            if (prop.type === 'choice') {
+              const choices = prop.options && prop.options.length > 0 ? prop.options : ['cozy', 'compact'];
+              return (
+                <div key={prop.key} className="flex flex-col gap-1">
+                  <span
+                    className={isPhone ? 'text-[10px] font-medium' : 'text-[11px] font-medium text-m3-on-surface-variant'}
+                    style={isPhone ? { color: scheme.onSurfaceVariant } : undefined}
+                  >
+                    {prop.label}
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {choices.map((choice) => {
+                      const active = prop.value.toLowerCase() === choice.toLowerCase();
+                      return (
+                        <button
+                          key={choice}
+                          type="button"
+                          data-testid={`${isPhone ? 'apk' : 'inspector'}-prop-${prop.key}-${choice.toLowerCase().replace(/\s+/g, '-')}`}
+                          onClick={() => onSetProp(prop.key, choice)}
+                          className="rounded-full px-2.5 py-1 text-[10px] font-semibold capitalize transition-colors"
+                          style={{
+                            backgroundColor: active ? scheme.primary : scheme.surfaceHigh,
+                            color: active ? scheme.onPrimary : scheme.onSurfaceVariant,
+                          }}
+                        >
+                          {choice}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            }
+            if (prop.type === 'color') {
+              const validHex = /^#[0-9A-Fa-f]{6}$/.test(prop.value) ? prop.value : target.accentColor;
+              return (
+                <div key={prop.key} className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={isPhone ? 'text-[10px] font-medium' : 'text-[11px] font-medium text-m3-on-surface-variant'}
+                      style={isPhone ? { color: scheme.onSurfaceVariant } : undefined}
+                    >
+                      {prop.label}
+                    </span>
+                    <span
+                      className="font-mono text-[10px] tabular-nums"
+                      style={{ color: scheme.onSurfaceVariant }}
+                    >
+                      {validHex.toUpperCase()}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      type="color"
+                      aria-label={prop.label}
+                      data-testid={`${isPhone ? 'apk' : 'inspector'}-prop-${prop.key}`}
+                      value={validHex}
+                      onChange={(e) => onSetProp(prop.key, e.target.value)}
+                      className="h-6 w-6 cursor-pointer appearance-none overflow-hidden rounded-full border border-m3-outline-variant bg-transparent p-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-full [&::-webkit-color-swatch]:border-none [&::-moz-color-swatch]:rounded-full [&::-moz-color-swatch]:border-none"
+                    />
+                    {QUICK_PROP_COLORS.map((hex) => {
+                      const active = validHex.toLowerCase() === hex.toLowerCase();
+                      return (
+                        <button
+                          key={hex}
+                          type="button"
+                          aria-label={`${prop.label} ${hex}`}
+                          onClick={() => onSetProp(prop.key, hex)}
+                          className="h-5 w-5 rounded-full transition-transform"
+                          style={{
+                            backgroundColor: hex,
+                            boxShadow: active ? `0 0 0 2px ${scheme.onSurface}` : 'none',
+                            transform: active ? 'scale(1.1)' : 'scale(1)',
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            }
+            if (prop.type === 'number') {
+              return (
+                <div key={prop.key} className="flex items-center justify-between gap-2">
+                  <span
+                    className={isPhone ? 'text-[11px] font-medium' : 'text-xs font-medium text-m3-on-surface'}
+                    style={isPhone ? { color: scheme.onSurface } : undefined}
+                  >
+                    {prop.label}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-label={`Decrease ${prop.label}`}
+                      onClick={() => onSetProp(prop.key, '__DEC__')}
+                      className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold"
+                      style={{ backgroundColor: scheme.surfaceHigh, color: scheme.onSurface }}
+                    >
+                      −
+                    </button>
+                    <input
+                      type="number"
+                      data-testid={`${isPhone ? 'apk' : 'inspector'}-prop-${prop.key}`}
+                      value={prop.value}
+                      onChange={(e) => onSetProp(prop.key, e.target.value)}
+                      className="h-6 w-14 rounded-lg px-1.5 text-center text-[11px] font-semibold tabular-nums outline-none"
+                      style={{ backgroundColor: scheme.surfaceHigh, color: scheme.onSurface }}
+                    />
+                    <button
+                      type="button"
+                      aria-label={`Increase ${prop.label}`}
+                      onClick={() => onSetProp(prop.key, '__INC__')}
+                      className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold"
+                      style={{ backgroundColor: scheme.primaryContainer, color: scheme.onPrimaryContainer }}
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              );
+            }
+            return (
+              <label key={prop.key} className="flex flex-col gap-1">
+                <span
+                  className={isPhone ? 'text-[10px] font-medium' : 'text-[11px] font-medium text-m3-on-surface-variant'}
+                  style={isPhone ? { color: scheme.onSurfaceVariant } : undefined}
+                >
+                  {prop.label}
+                </span>
+                <input
+                  type="text"
+                  data-testid={`${isPhone ? 'apk' : 'inspector'}-prop-${prop.key}`}
+                  value={prop.value}
+                  onChange={(e) => onSetProp(prop.key, e.target.value.slice(0, 96))}
+                  className={
+                    isPhone
+                      ? 'h-8 rounded-xl px-2.5 text-[11px] outline-none'
+                      : 'h-9 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary'
+                  }
+                  style={isPhone ? { backgroundColor: scheme.surfaceHigh, color: scheme.onSurface } : undefined}
+                />
+              </label>
+            );
+          })}
+        </div>
+      </div>
+    );
   };
 
   const handleQuickUpdate = (updated: WidgetDesign) => {
@@ -1214,7 +1445,7 @@ export function AndroidAppPreview({
                       </motion.div>
                     )}
 
-                    {/* TAB 2: LibraryScreen (Thumbnails + AI-only Edit + Focused Editor) */}
+                    {/* TAB 2: LibraryScreen (Unlimited widgets + Edit every widget + AI customProps) */}
                     {apkTab === 'library' && (
                       <motion.div
                         key="tab-library"
@@ -1224,8 +1455,8 @@ export function AndroidAppPreview({
                         transition={STUDIO_SPRING}
                         className="flex flex-col gap-2.5 pb-4"
                       >
-                        {editingDraft && editingDraft.createdByAi ? (
-                          /* Focused per-widget AI Editor inside Library */
+                        {editingDraft ? (
+                          /* Focused per-widget Editor inside Library (Starter & AI) */
                           <motion.div
                             key={`edit-${editingDraft.id}`}
                             data-testid="apk-library-editor"
@@ -1239,11 +1470,15 @@ export function AndroidAppPreview({
                                 <span
                                   className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
                                   style={{
-                                    backgroundColor: scheme.primaryContainer,
-                                    color: scheme.onPrimaryContainer,
+                                    backgroundColor: editingDraft.createdByAi
+                                      ? scheme.primaryContainer
+                                      : scheme.surfaceHigh,
+                                    color: editingDraft.createdByAi
+                                      ? scheme.onPrimaryContainer
+                                      : scheme.onSurfaceVariant,
                                   }}
                                 >
-                                  AI widget
+                                  {editingDraft.createdByAi ? 'AI widget' : 'Starter'}
                                 </span>
                                 <span
                                   className="truncate text-[11px] font-semibold tabular-nums"
@@ -1327,7 +1562,7 @@ export function AndroidAppPreview({
                                     className="text-[12px] font-semibold"
                                     style={{ color: scheme.onSurface }}
                                   >
-                                    Customize AI widget
+                                    Customize widget
                                   </span>
                                 </div>
                                 <span
@@ -1337,6 +1572,29 @@ export function AndroidAppPreview({
                                   {editingDraft.sizePreset}
                                 </span>
                               </div>
+
+                              {/* Dynamic AI & built-in Widget Properties (offline editable) */}
+                              {renderCustomPropsEditor(
+                                editingDraft,
+                                (propKey, nextVal) =>
+                                  setEditingDraft((prev) => {
+                                    if (!prev) return prev;
+                                    const resolved =
+                                      nextVal === '__INC__' || nextVal === '__DEC__'
+                                        ? (() => {
+                                            const curProp = effectiveCustomProps(prev).find((p) => p.key === propKey);
+                                            const curNum = Number.isFinite(Number(curProp?.value))
+                                              ? Math.round(Number(curProp?.value))
+                                              : 0;
+                                            return String(
+                                              nextVal === '__INC__' ? curNum + 1 : Math.max(0, curNum - 1)
+                                            );
+                                          })()
+                                        : nextVal;
+                                    return applyCustomProperty(prev, propKey, resolved);
+                                  }),
+                                'phone'
+                              )}
 
                               {/* Dynamic Size Switcher */}
                               <div className="flex flex-col gap-1">
@@ -1912,8 +2170,31 @@ export function AndroidAppPreview({
                             </motion.button>
                           </motion.div>
                         ) : (
-                          <AnimatePresence mode="popLayout" initial={false}>
-                            {library.map((item, idx) => {
+                          <>
+                            <div className="flex items-center justify-between px-1 pb-0.5">
+                              <span
+                                data-testid="apk-library-count"
+                                className="text-[11px] font-semibold tabular-nums"
+                                style={{ color: scheme.onSurfaceVariant }}
+                              >
+                                {library.length} {library.length === 1 ? 'widget' : 'widgets'}
+                              </span>
+                              <button
+                                type="button"
+                                data-testid="apk-library-new-btn"
+                                onClick={() => switchApkTab('create')}
+                                className="inline-flex h-7 items-center gap-1 rounded-full px-3 text-[10px] font-semibold"
+                                style={{
+                                  backgroundColor: scheme.secondaryContainer,
+                                  color: scheme.onSecondaryContainer,
+                                }}
+                              >
+                                <Plus className="h-3 w-3" aria-hidden="true" />
+                                New
+                              </button>
+                            </div>
+                            <AnimatePresence mode="popLayout" initial={false}>
+                              {library.map((item, idx) => {
                               const isSelected = item.id === design.id;
                               const isAi = Boolean(item.createdByAi);
                               const swatchBg =
@@ -1991,6 +2272,19 @@ export function AndroidAppPreview({
                                     </div>
                                     <button
                                       type="button"
+                                      data-testid={`apk-library-dup-${item.id}`}
+                                      onClick={() => {
+                                        onDuplicateWidget(item);
+                                        showPhoneToast(`Duplicated ${item.title}`);
+                                      }}
+                                      aria-label={`Duplicate ${item.title}`}
+                                      className="rounded-full p-1.5 transition-opacity hover:opacity-75"
+                                      style={{ color: scheme.onSurfaceVariant }}
+                                    >
+                                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                                    </button>
+                                    <button
+                                      type="button"
                                       onClick={() => onDeleteFromLibrary(item.id)}
                                       aria-label={`Delete ${item.title}`}
                                       className="rounded-full p-1.5 transition-opacity hover:opacity-75"
@@ -2021,23 +2315,21 @@ export function AndroidAppPreview({
                                     >
                                       {isSelected ? 'Active' : 'Use'}
                                     </motion.button>
-                                    {isAi && (
-                                      <motion.button
-                                        whileTap={{ scale: 0.94 }}
-                                        transition={PILL_SPRING}
-                                        type="button"
-                                        data-testid={`apk-library-edit-${item.id}`}
-                                        onClick={() => handleOpenEditor(item)}
-                                        className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold"
-                                        style={{
-                                          backgroundColor: scheme.surfaceHigh,
-                                          color: scheme.onSurface,
-                                        }}
-                                      >
-                                        <Pencil className="h-3 w-3" aria-hidden="true" />
-                                        Edit
-                                      </motion.button>
-                                    )}
+                                    <motion.button
+                                      whileTap={{ scale: 0.94 }}
+                                      transition={PILL_SPRING}
+                                      type="button"
+                                      data-testid={`apk-library-edit-${item.id}`}
+                                      onClick={() => handleOpenEditor(item)}
+                                      className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold"
+                                      style={{
+                                        backgroundColor: scheme.surfaceHigh,
+                                        color: scheme.onSurface,
+                                      }}
+                                    >
+                                      <Pencil className="h-3 w-3" aria-hidden="true" />
+                                      Edit
+                                    </motion.button>
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -2054,6 +2346,7 @@ export function AndroidAppPreview({
                               );
                             })}
                           </AnimatePresence>
+                          </>
                         )}
                       </motion.div>
                     )}
@@ -2808,7 +3101,7 @@ export function AndroidAppPreview({
             </div>
           </div>
 
-          {/* 2. Live Widget Fine-Tune (AI-created widgets only) */}
+          {/* 2. Live Widget Fine-Tune (Every widget — Starter & AI) */}
           <div className="rounded-3xl border border-m3-outline-variant/65 bg-m3-surface-low p-5">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -2825,61 +3118,45 @@ export function AndroidAppPreview({
                   {design.createdByAi ? 'AI' : 'Starter'}
                 </span>
               </div>
-              {design.createdByAi && (
-                <div className="flex items-center gap-1 rounded-full bg-m3-surface-container p-0.5">
-                  {CORNER_STYLES.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => onUpdateDesign({ cornerStyle: c.id })}
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                        design.cornerStyle === c.id
-                          ? 'bg-m3-primary text-m3-on-primary'
-                          : 'text-m3-on-surface-variant hover:text-m3-on-surface'
-                      }`}
-                    >
-                      {c.label}
-                    </button>
-                  ))}
-                </div>
-              )}
+              <div className="flex items-center gap-1 rounded-full bg-m3-surface-container p-0.5">
+                {CORNER_STYLES.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => onUpdateDesign({ cornerStyle: c.id })}
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      design.cornerStyle === c.id
+                        ? 'bg-m3-primary text-m3-on-primary'
+                        : 'text-m3-on-surface-variant hover:text-m3-on-surface'
+                    }`}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {!design.createdByAi ? (
-              <div
-                data-testid="inspector-starter-readonly"
-                className="flex flex-col gap-3 rounded-2xl border border-m3-outline-variant/60 bg-m3-surface p-4"
-              >
-                <p className="text-xs leading-relaxed text-m3-on-surface-variant">
-                  Only AI-created widgets can be customized. Generate a new widget in the phone&apos;s{' '}
-                  <span className="font-semibold text-m3-on-surface">Create</span> tab or select an AI
-                  widget in <span className="font-semibold text-m3-on-surface">Library</span> to edit it.
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[11px] font-medium text-m3-on-surface-variant">
-                    Test size layout:
-                  </span>
-                  {SIZES.map((s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      onClick={() => {
-                        onUpdateDesign({ sizePreset: s });
-                        setPhoneMode('home');
-                      }}
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums transition-colors ${
-                        design.sizePreset === s
-                          ? 'bg-m3-primary text-m3-on-primary'
-                          : 'bg-m3-surface-container text-m3-on-surface-variant hover:text-m3-on-surface'
-                      }`}
-                    >
-                      {s}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {renderCustomPropsEditor(
+                design,
+                (propKey, nextVal) => {
+                  const resolved =
+                    nextVal === '__INC__' || nextVal === '__DEC__'
+                      ? (() => {
+                          const curProp = effectiveCustomProps(design).find((p) => p.key === propKey);
+                          const curNum = Number.isFinite(Number(curProp?.value))
+                            ? Math.round(Number(curProp?.value))
+                            : 0;
+                          return String(
+                            nextVal === '__INC__' ? curNum + 1 : Math.max(0, curNum - 1)
+                          );
+                        })()
+                      : nextVal;
+                  onUpdateDesign(applyCustomProperty(design, propKey, resolved));
+                },
+                'inspector'
+              )}
+
               <label className="flex flex-col gap-1">
                 <span className="text-[11px] font-medium text-m3-on-surface-variant">Eyebrow</span>
                 <input
@@ -3112,7 +3389,6 @@ export function AndroidAppPreview({
                 </div>
               )}
             </div>
-            )}
           </div>
 
           {/* 3. Synced GitHub Repo Strip */}

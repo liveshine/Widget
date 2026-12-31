@@ -1,6 +1,8 @@
 package com.liveshine.linkwidget
 
 import android.content.Context
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.os.Build
 import org.json.JSONObject
 import java.io.File
@@ -67,6 +69,73 @@ data class LatestBuildInfo(
 object AppUpdateChecker {
     private const val LATEST_API =
         "https://api.github.com/repos/liveshine/Widget/releases/latest"
+
+    /** SHA-256 of the persistent LiveShine release signing certificate (v0.7, v0.8, and future). */
+    const val RELEASE_CERT_SHA256 =
+        "78585d643e2751c6c332b93401a9c0d3987426c02bf1dca79560950a8576fa05"
+
+    private fun extractFirstSignerSha256(info: PackageInfo?): String? {
+        if (info == null) return null
+        val certBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = info.signingInfo ?: return null
+            val signers = if (signingInfo.hasMultipleSigners()) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo.signingCertificateHistory
+            }
+            signers?.firstOrNull()?.toByteArray()
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures?.firstOrNull()?.toByteArray()
+        }
+        if (certBytes == null) return null
+        val digest = MessageDigest.getInstance("SHA-256").digest(certBytes)
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    fun installedSigningSha256(context: Context): String? {
+        return try {
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_SIGNATURES
+            }
+            val info = context.packageManager.getPackageInfo(context.packageName, flags)
+            extractFirstSignerSha256(info)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun archiveSigningSha256(context: Context, apkFile: File): String? {
+        return try {
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_SIGNATURES
+            }
+            val info = context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, flags)
+            extractFirstSignerSha256(info)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun isReleaseKeyInstalled(context: Context): Boolean {
+        val current = installedSigningSha256(context) ?: return false
+        return current.equals(RELEASE_CERT_SHA256, ignoreCase = true)
+    }
+
+    fun signingStatusLabel(context: Context): String {
+        val current = installedSigningSha256(context) ?: return "Signing: unknown"
+        return if (current.equals(RELEASE_CERT_SHA256, ignoreCase = true)) {
+            "Signing: Release key · ${current.take(8)}"
+        } else {
+            "Signing: Old/debug key (${current.take(8)}) — uninstall once for release updates"
+        }
+    }
 
     fun normalizeVersionName(raw: String): String {
         return raw.trim()

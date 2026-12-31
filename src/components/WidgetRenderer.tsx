@@ -12,6 +12,8 @@ import { bestOnColor, ensureReadableText, type M3ColorScheme } from '../utils/ma
 import {
   adjustProgress,
   completedCount,
+  getCustomPropBool,
+  getCustomPropValue,
   normalizedChecked,
   toggleChecklistItem,
   type WidgetDesign,
@@ -206,14 +208,14 @@ export function WidgetRenderer({
           ? mixHexAlpha(fg, 0.12)
           : mixHexAlpha(accent, 0.2);
 
-  const backdropCss =
+  const gradientImage =
     style === 'glass'
       ? `radial-gradient(115% 85% at 100% 0%, ${mixHexAlpha(accent, 0.24)} 0%, transparent 58%), linear-gradient(145deg, ${mixHexAlpha(baseBg, 0.96)} 0%, ${mixHexAlpha(baseBg, 0.9)} 100%)`
       : style === 'bold'
-        ? `linear-gradient(135deg, ${mixHexAlpha(accent, 0.28)} 0%, ${mixHexAlpha(accent, 0.06)} 58%, transparent 100%), ${baseBg}`
+        ? `linear-gradient(135deg, ${mixHexAlpha(accent, 0.28)} 0%, ${mixHexAlpha(accent, 0.06)} 58%, transparent 100%)`
         : style === 'minimal'
-          ? baseBg
-          : `radial-gradient(115% 88% at 100% 0%, ${mixHexAlpha(accent, 0.18)} 0%, transparent 56%), ${baseBg}`;
+          ? 'none'
+          : `radial-gradient(115% 88% at 100% 0%, ${mixHexAlpha(accent, 0.18)} 0%, transparent 56%)`;
 
   const radiusClass =
     design.cornerStyle === 'compact'
@@ -247,6 +249,11 @@ export function WidgetRenderer({
     ? `${design.currentValue}/${design.targetValue}`
     : `${design.progressPercent}%`;
 
+  const showEyebrow = getCustomPropBool(design, 'showEyebrow', true);
+  const showSubtitle = getCustomPropBool(design, 'showSubtitle', true);
+  const density = getCustomPropValue(design, 'density', 'cozy');
+  const tightPad = density === 'compact';
+
   const actionTiles =
     design.actions.length > 0
       ? design.actions.slice(0, compact || square ? 2 : 4)
@@ -259,14 +266,32 @@ export function WidgetRenderer({
       data-kind={design.kind}
       data-size={size}
       data-visual-style={style}
+      data-density={density}
       style={{
-        background: backdropCss,
+        backgroundColor: baseBg,
+        backgroundImage: gradientImage,
         color: fg,
         borderColor,
       }}
       className={`relative flex flex-col justify-between overflow-hidden border shadow-xl shadow-black/20 transition-all duration-200 ${
         style === 'glass' ? 'backdrop-blur-xl' : ''
-      } ${radiusClass} ${sizeClass} ${compact ? 'px-3.5 py-2.5' : square ? 'p-3' : tall ? 'p-4' : 'p-3.5'}`}
+      } ${radiusClass} ${sizeClass} ${
+        compact
+          ? tightPad
+            ? 'px-3 py-2'
+            : 'px-3.5 py-2.5'
+          : square
+            ? tightPad
+              ? 'p-2.5'
+              : 'p-3'
+            : tall
+              ? tightPad
+                ? 'p-3'
+                : 'p-4'
+              : tightPad
+                ? 'p-2.5'
+                : 'p-3.5'
+      }`}
     >
       {/* Top specular highlight for Glass / Bento polish */}
       {(style === 'glass' || style === 'bento') && (
@@ -280,8 +305,8 @@ export function WidgetRenderer({
       )}
 
       {/* Top row: Eyebrow pill + Completion counter / Live refresh / tiny artwork thumb */}
-      {!compact && design.kind !== 'image' && (design.eyebrow || hasLive || design.kind === 'list' || hasImage) && (
-        <div className="relative mb-1.5 flex items-center justify-between gap-2">
+      {!compact && design.kind !== 'image' && ((showEyebrow && design.eyebrow) || hasLive || design.kind === 'list' || hasImage) && (
+        <div className={`relative ${tightPad ? 'mb-1' : 'mb-1.5'} flex items-center justify-between gap-2`}>
           <div className="flex min-w-0 items-center gap-1.5">
             {hasImage && design.kind !== 'media' && !square && (
               <img
@@ -292,8 +317,9 @@ export function WidgetRenderer({
                 className="h-5 w-5 shrink-0 rounded-md object-cover ring-1 ring-white/20"
               />
             )}
-            {design.eyebrow ? (
+            {showEyebrow && design.eyebrow ? (
               <span
+                data-testid="widget-eyebrow-pill"
                 className={`inline-flex items-center gap-1.5 truncate rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-[0.01em] ${
                   square ? 'max-w-[100px]' : 'max-w-[160px]'
                 }`}
@@ -402,7 +428,7 @@ export function WidgetRenderer({
                   <div className="mt-1 truncate text-[12px] font-medium tabular-nums" style={{ color: accent }}>
                     {design.metricLabel || `${design.progressPercent}% complete`}
                   </div>
-                  {design.subtitle && (
+                  {showSubtitle && design.subtitle && (
                     <p className="mt-1 line-clamp-2 text-[11px] leading-snug" style={{ color: muted }}>
                       {design.subtitle}
                     </p>
@@ -583,7 +609,7 @@ export function WidgetRenderer({
                     {design.metricLabel}
                   </div>
                 </div>
-                {design.subtitle && (
+                {showSubtitle && design.subtitle && (
                   <p className="mt-1 line-clamp-2 text-[11px] leading-snug" style={{ color: muted }}>
                     {design.subtitle}
                   </p>
@@ -707,7 +733,7 @@ export function WidgetRenderer({
                 {clock.time}
               </div>
               <div className="truncate text-[11px] font-medium">{clock.day}</div>
-              {design.subtitle && (
+              {showSubtitle && design.subtitle && (
                 <div
                   className="max-w-full truncate rounded-full px-2.5 py-0.5 text-[10px] font-medium"
                   style={{ backgroundColor: innerTileBg, color: fg }}
@@ -727,7 +753,7 @@ export function WidgetRenderer({
                 </div>
                 <div className="mt-2 truncate text-sm font-medium">{clock.date}</div>
               </div>
-              {design.subtitle && (
+              {showSubtitle && design.subtitle && (
                 <div
                   className="rounded-2xl px-3.5 py-2.5 text-xs font-medium"
                   style={{ backgroundColor: innerTileBg, color: fg }}
@@ -751,7 +777,7 @@ export function WidgetRenderer({
                   {clock.date}
                 </div>
               </div>
-              {!compact && design.subtitle && (
+              {!compact && showSubtitle && design.subtitle && (
                 <div
                   className="max-w-[130px] truncate rounded-2xl px-3 py-2 text-[11px] font-medium"
                   style={{ backgroundColor: innerTileBg, color: fg }}
@@ -907,7 +933,7 @@ export function WidgetRenderer({
                 <div className={`truncate font-display font-semibold leading-tight ${tall ? 'text-[19px]' : 'text-[15px]'}`}>
                   {design.title}
                 </div>
-                {design.subtitle && (
+                {showSubtitle && design.subtitle && (
                   <p className={`mt-1 text-[11px] leading-snug ${tall ? 'line-clamp-3' : 'line-clamp-2'}`} style={{ color: muted }}>
                     {design.subtitle}
                   </p>
@@ -953,7 +979,7 @@ export function WidgetRenderer({
               )}
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm font-semibold leading-tight">{design.title}</div>
-                {design.subtitle && (
+                {showSubtitle && design.subtitle && (
                   <p className="mt-0.5 truncate text-[11px]" style={{ color: muted }}>
                     {design.subtitle}
                   </p>
@@ -981,7 +1007,7 @@ export function WidgetRenderer({
             >
               {design.title}
             </div>
-            {design.subtitle && (
+            {showSubtitle && design.subtitle && (
               <p
                 className={`leading-snug ${
                   compact ? 'line-clamp-1 text-[11px]' : tall ? 'line-clamp-3 text-[13px]' : 'line-clamp-2 text-xs'

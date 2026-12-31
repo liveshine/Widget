@@ -28,6 +28,17 @@ export type VisualStyle = 'bento' | 'glass' | 'bold' | 'minimal';
 
 export type LiveSource = 'none' | 'weather' | 'crypto' | 'fx' | 'quote';
 
+export type CustomPropType = 'text' | 'number' | 'toggle' | 'choice' | 'color';
+
+export interface CustomProperty {
+  key: string;
+  label: string;
+  type: CustomPropType;
+  value: string;
+  options?: string[];
+  field?: string;
+}
+
 export interface WidgetAction {
   label: string;
   url: string;
@@ -62,6 +73,7 @@ export interface WidgetDesign {
   liveCity: string;
   lastUpdated: string;
   actions: WidgetAction[];
+  customProps?: CustomProperty[];
   designNotes?: string;
   createdByAi?: boolean;
   updatedAt: number;
@@ -359,6 +371,217 @@ export function adjustProgress(design: WidgetDesign, direction: number): WidgetD
   };
 }
 
+const VALID_PROP_TYPES = new Set<CustomPropType>(['text', 'number', 'toggle', 'choice', 'color']);
+const VALID_VISUAL_STYLES = new Set<VisualStyle>(['bento', 'glass', 'bold', 'minimal']);
+const VALID_CORNER_STYLES = new Set<CornerStyle>(['system', 'rounded', 'compact']);
+const VALID_SIZES = new Set<WidgetSize>(['2x1', '2x2', '4x2', '4x3']);
+
+export function sanitizeCustomProps(raw: unknown): CustomProperty[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: CustomProperty[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const rawKey = typeof obj.key === 'string' ? obj.key.trim().replace(/[^a-zA-Z0-9_-]/g, '') : '';
+    const key = rawKey.slice(0, 32);
+    const label = typeof obj.label === 'string' ? obj.label.trim().slice(0, 32) : '';
+    if (!key || !label || seen.has(key)) continue;
+    const rawType = typeof obj.type === 'string' ? obj.type.toLowerCase() : 'text';
+    const type: CustomPropType = VALID_PROP_TYPES.has(rawType as CustomPropType)
+      ? (rawType as CustomPropType)
+      : 'text';
+    let options: string[] | undefined;
+    if (type === 'choice' && Array.isArray(obj.options)) {
+      const cleaned = obj.options
+        .map((o) => (typeof o === 'string' ? o.trim().slice(0, 24) : ''))
+        .filter(Boolean)
+        .slice(0, 6);
+      if (cleaned.length >= 2) options = cleaned;
+    }
+    let value =
+      typeof obj.value === 'string'
+        ? obj.value.trim().slice(0, 96)
+        : typeof obj.value === 'number' || typeof obj.value === 'boolean'
+          ? String(obj.value)
+          : '';
+    if (type === 'toggle') {
+      value = value.toLowerCase() === 'false' || value === '0' ? 'false' : 'true';
+    } else if (type === 'color') {
+      value = normalizeHex(value, '#A5D0BC');
+    } else if (type === 'choice' && options && !options.includes(value)) {
+      value = options[0];
+    }
+    const field = typeof obj.field === 'string' ? obj.field.trim().slice(0, 28) : '';
+    seen.add(key);
+    out.push({
+      key,
+      label,
+      type,
+      value,
+      ...(options ? { options } : {}),
+      ...(field ? { field } : {}),
+    });
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
+export function effectiveCustomProps(design: WidgetDesign): CustomProperty[] {
+  const existing = sanitizeCustomProps(design.customProps);
+  if (existing.length > 0) return existing;
+
+  const base: CustomProperty[] = [
+    { key: 'showEyebrow', label: 'Show eyebrow', type: 'toggle', value: 'true', field: 'showEyebrow' },
+    { key: 'showSubtitle', label: 'Show subtitle', type: 'toggle', value: 'true', field: 'showSubtitle' },
+    {
+      key: 'density',
+      label: 'Spacing',
+      type: 'choice',
+      value: 'cozy',
+      options: ['cozy', 'compact'],
+      field: 'density',
+    },
+    { key: 'accentColor', label: 'Accent color', type: 'color', value: design.accentColor, field: 'accentColor' },
+  ];
+
+  if (design.kind === 'progress') {
+    base.push(
+      { key: 'targetValue', label: 'Daily goal', type: 'number', value: String(design.targetValue || 8), field: 'targetValue' },
+      { key: 'stepSize', label: '+/− step', type: 'number', value: String(design.stepSize || 1), field: 'stepSize' }
+    );
+  } else if (design.kind === 'metric') {
+    if (design.liveSource === 'weather') {
+      base.push({ key: 'liveCity', label: 'City', type: 'text', value: design.liveCity || 'London', field: 'liveCity' });
+    } else {
+      base.push(
+        { key: 'metricValue', label: 'Main value', type: 'text', value: design.metricValue || '', field: 'metricValue' },
+        { key: 'metricLabel', label: 'Unit label', type: 'text', value: design.metricLabel || '', field: 'metricLabel' }
+      );
+    }
+  } else if (design.kind === 'actions') {
+    base.push({ key: 'buttonLabel', label: 'Default button', type: 'text', value: design.buttonLabel || 'Open', field: 'buttonLabel' });
+  }
+  return base;
+}
+
+export function getCustomPropValue(design: WidgetDesign, key: string, fallback = ''): string {
+  const found = (design.customProps ?? []).find((p) => p.key === key || p.field === key);
+  return found ? found.value : fallback;
+}
+
+export function getCustomPropBool(design: WidgetDesign, key: string, fallback = true): boolean {
+  const raw = getCustomPropValue(design, key, '');
+  if (!raw) return fallback;
+  return raw.toLowerCase() !== 'false' && raw !== '0';
+}
+
+export function applyCustomProperty(
+  design: WidgetDesign,
+  key: string,
+  rawValue: string
+): WidgetDesign {
+  const props = effectiveCustomProps(design).map((p) => ({ ...p }));
+  const target = props.find((p) => p.key === key);
+  if (!target) return design;
+
+  let nextVal = rawValue;
+  if (target.type === 'toggle') {
+    nextVal = rawValue.toLowerCase() === 'false' || rawValue === '0' ? 'false' : 'true';
+  } else if (target.type === 'color') {
+    nextVal = normalizeHex(rawValue, target.value || design.accentColor);
+  } else if (target.type === 'text') {
+    nextVal = rawValue.slice(0, 96);
+  }
+  target.value = nextVal;
+
+  const patch: Partial<WidgetDesign> = {
+    customProps: props,
+    updatedAt: Date.now(),
+  };
+
+  const binding = (target.field || target.key).trim();
+  switch (binding) {
+    case 'title':
+      patch.title = nextVal.slice(0, 46) || design.title;
+      break;
+    case 'subtitle':
+      patch.subtitle = nextVal.slice(0, 96);
+      break;
+    case 'eyebrow':
+      patch.eyebrow = nextVal.slice(0, 28);
+      break;
+    case 'buttonLabel':
+      patch.buttonLabel = nextVal.slice(0, 18) || 'Open';
+      break;
+    case 'metricValue':
+      patch.metricValue = nextVal.slice(0, 16);
+      break;
+    case 'metricLabel':
+      patch.metricLabel = nextVal.slice(0, 42);
+      break;
+    case 'liveCity':
+      patch.liveCity = nextVal.slice(0, 48) || 'London';
+      break;
+    case 'backgroundColor':
+      patch.colorMode = 'custom';
+      patch.backgroundColor = normalizeHex(nextVal, design.backgroundColor);
+      break;
+    case 'textColor':
+      patch.colorMode = 'custom';
+      patch.textColor = normalizeHex(nextVal, design.textColor);
+      break;
+    case 'accentColor':
+      patch.colorMode = 'custom';
+      patch.accentColor = normalizeHex(nextVal, design.accentColor);
+      break;
+    case 'visualStyle': {
+      const lowered = nextVal.toLowerCase() as VisualStyle;
+      if (VALID_VISUAL_STYLES.has(lowered)) patch.visualStyle = lowered;
+      break;
+    }
+    case 'cornerStyle': {
+      const lowered = nextVal.toLowerCase() as CornerStyle;
+      if (VALID_CORNER_STYLES.has(lowered)) patch.cornerStyle = lowered;
+      break;
+    }
+    case 'sizePreset': {
+      const lowered = nextVal.toLowerCase() as WidgetSize;
+      if (VALID_SIZES.has(lowered)) patch.sizePreset = lowered;
+      break;
+    }
+    case 'targetValue': {
+      const num = Math.max(1, Math.min(100000, Math.round(Number(nextVal) || 1)));
+      const cur = Math.min(design.currentValue || 0, num);
+      patch.targetValue = num;
+      patch.currentValue = cur;
+      patch.progressPercent = Math.round((cur * 100) / num);
+      patch.metricValue = num !== 100 ? `${cur}/${num}` : `${patch.progressPercent}%`;
+      target.value = String(num);
+      break;
+    }
+    case 'currentValue': {
+      const safeTarget = Math.max(1, design.targetValue || 100);
+      const cur = Math.max(0, Math.min(safeTarget, Math.round(Number(nextVal) || 0)));
+      patch.currentValue = cur;
+      patch.progressPercent = Math.round((cur * 100) / safeTarget);
+      patch.metricValue = safeTarget !== 100 ? `${cur}/${safeTarget}` : `${patch.progressPercent}%`;
+      target.value = String(cur);
+      break;
+    }
+    case 'stepSize': {
+      const step = Math.max(1, Math.min(1000, Math.round(Number(nextVal) || 1)));
+      patch.stepSize = step;
+      target.value = String(step);
+      break;
+    }
+    default:
+      break;
+  }
+
+  return { ...design, ...patch };
+}
+
 export function isSafeWebUrl(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return false;
@@ -537,6 +760,7 @@ export function sanitizeWidgetDesign(
     liveCity: (raw.liveCity ?? 'London').trim().slice(0, 48) || 'London',
     lastUpdated: (raw.lastUpdated ?? '').trim().slice(0, 24),
     actions,
+    customProps: sanitizeCustomProps(raw.customProps),
     designNotes: typeof raw.designNotes === 'string' ? raw.designNotes.trim().slice(0, 160) : undefined,
     createdByAi: options.createdByAi ?? Boolean(raw.createdByAi),
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),

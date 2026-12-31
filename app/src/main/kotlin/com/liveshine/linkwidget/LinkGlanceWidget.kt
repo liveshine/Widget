@@ -204,6 +204,11 @@ private fun MaterialWidgetCard(context: Context, design: WidgetDesign, bitmap: B
         Intent(Intent.ACTION_VIEW, Uri.parse(design.url))
     }
 
+    val showEyebrow = design.customPropBool("showEyebrow", true)
+    val showSubtitle = design.customPropBool("showSubtitle", true)
+    val tightDensity = design.customPropValue("density", "cozy").lowercase() == "compact"
+    val renderDesign = if (showSubtitle) design else design.copy(subtitle = "")
+
     Box(
         modifier = GlanceModifier
             .fillMaxSize()
@@ -215,15 +220,15 @@ private fun MaterialWidgetCard(context: Context, design: WidgetDesign, bitmap: B
         Column(
             modifier = GlanceModifier
                 .fillMaxSize()
-                .padding(if (compact) 11.dp else 14.dp),
+                .padding(if (compact || tightDensity) 10.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (!compact && (design.eyebrow.isNotBlank() || design.liveSource != WidgetDesign.LIVE_NONE)) {
+            if (!compact && ((showEyebrow && design.eyebrow.isNotBlank()) || design.liveSource != WidgetDesign.LIVE_NONE || (design.kind == "list" && design.items.isNotEmpty()))) {
                 Row(
                     modifier = GlanceModifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (design.eyebrow.isNotBlank()) {
+                    if (showEyebrow && design.eyebrow.isNotBlank()) {
                         Box(
                             modifier = GlanceModifier
                                 .cornerRadius(99.dp)
@@ -260,19 +265,19 @@ private fun MaterialWidgetCard(context: Context, design: WidgetDesign, bitmap: B
                         }
                     }
                 }
-                Spacer(GlanceModifier.height(6.dp))
+                Spacer(GlanceModifier.height(if (tightDensity) 4.dp else 6.dp))
             }
 
-            when (design.kind) {
-                "progress" -> ProgressBentoTemplate(design, palette, compact, square, tall)
-                "metric" -> MetricBentoTemplate(design, palette, compact, square, tall)
-                "clock" -> ClockBentoTemplate(context, design, palette, compact, square, tall)
-                "calendar" -> CalendarBentoTemplate(design, palette, compact, square, tall)
-                "list" -> ChecklistBentoTemplate(design, palette, compact, square, tall)
-                "actions" -> ShortcutsBentoTemplate(design, palette, openIntent, wide, square, tall)
-                "media" -> MediaTemplate(design, bitmap, palette, compact, square, tall)
-                "image" -> ImageTemplate(design, bitmap, palette, compact, square, tall)
-                else -> TextTemplate(design, palette, compact, square, tall)
+            when (renderDesign.kind) {
+                "progress" -> ProgressBentoTemplate(renderDesign, palette, compact, square, tall)
+                "metric" -> MetricBentoTemplate(renderDesign, palette, compact, square, tall)
+                "clock" -> ClockBentoTemplate(context, renderDesign, palette, compact, square, tall)
+                "calendar" -> CalendarBentoTemplate(renderDesign, palette, compact, square, tall)
+                "list" -> ChecklistBentoTemplate(renderDesign, palette, compact, square, tall)
+                "actions" -> ShortcutsBentoTemplate(renderDesign, palette, openIntent, wide, square, tall)
+                "media" -> MediaTemplate(renderDesign, bitmap, palette, compact, square, tall)
+                "image" -> ImageTemplate(renderDesign, bitmap, palette, compact, square, tall)
+                else -> TextTemplate(renderDesign, palette, compact, square, tall)
             }
         }
     }

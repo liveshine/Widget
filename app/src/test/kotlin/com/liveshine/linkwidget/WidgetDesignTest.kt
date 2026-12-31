@@ -116,4 +116,38 @@ class WidgetDesignTest {
         val starter = WidgetDesign.fromJson("""{"title":"Starter","kind":"text"}""")
         assertEquals(false, starter?.createdByAi)
     }
+
+    @Test
+    fun customPropsRoundTripAndApplyBindings() {
+        val original = WidgetDesign(
+            title = "Water",
+            subtitle = "Stay hydrated",
+            kind = "progress",
+            currentValue = 3,
+            targetValue = 8,
+            stepSize = 1,
+            customProps = listOf(
+                CustomProperty("showEyebrow", "Show eyebrow", CustomProperty.TYPE_TOGGLE, "true", field = "showEyebrow"),
+                CustomProperty("density", "Spacing", CustomProperty.TYPE_CHOICE, "cozy", listOf("cozy", "compact"), field = "density"),
+                CustomProperty("dailyGoal", "Daily goal", CustomProperty.TYPE_NUMBER, "8", field = "targetValue"),
+                CustomProperty("accent", "Accent", CustomProperty.TYPE_COLOR, "#7AD9B3", field = "accentColor")
+            ),
+            createdByAi = true
+        )
+        val decoded = WidgetDesign.fromJson(original.toJson())!!
+        assertEquals(4, decoded.customProps.size)
+        assertEquals(true, decoded.customPropBool("showEyebrow"))
+
+        val updated = decoded
+            .applyCustomProp("showEyebrow", "false")
+            .applyCustomProp("density", "compact")
+            .applyCustomProp("dailyGoal", "10")
+            .applyCustomProp("accent", "#92C5FD")
+        assertEquals(false, updated.customPropBool("showEyebrow"))
+        assertEquals("compact", updated.customPropValue("density"))
+        assertEquals(10, updated.targetValue)
+        assertEquals(30, updated.progressPercent)
+        assertEquals("#92C5FD", updated.accentColor)
+        assertEquals(WidgetDesign.COLOR_CUSTOM, updated.colorMode)
+    }
 }
