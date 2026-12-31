@@ -86,55 +86,57 @@ data class WidgetDesign(
         )
         private val allowedColorModes = setOf(COLOR_DYNAMIC, COLOR_AI, COLOR_CUSTOM)
 
-        fun fromJson(raw: String): WidgetDesign? = try {
-            val json = JSONObject(raw)
-            val url = json.optString("url").trim()
-            if (url.isNotBlank() && !isWebUrl(url)) return null
+        fun fromJson(raw: String): WidgetDesign? {
+            return try {
+                val json = JSONObject(raw)
+                val url = json.optString("url").trim()
+                if (url.isNotBlank() && !isWebUrl(url)) return null
 
-            val parsedItems = buildList {
-                val arr = json.optJSONArray("items") ?: JSONArray()
-                for (i in 0 until minOf(arr.length(), 5)) {
-                    arr.optString(i).trim().takeIf { it.isNotBlank() }?.let { add(it.take(70)) }
+                val parsedItems = buildList {
+                    val arr = json.optJSONArray("items") ?: JSONArray()
+                    for (i in 0 until minOf(arr.length(), 5)) {
+                        arr.optString(i).trim().takeIf { it.isNotBlank() }?.let { add(it.take(70)) }
+                    }
                 }
-            }
-            val parsedActions = buildList {
-                val arr = json.optJSONArray("actions") ?: JSONArray()
-                for (i in 0 until minOf(arr.length(), 3)) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val label = obj.optString("label").trim().take(22)
-                    val dest = obj.optString("url").trim()
-                    if (label.isNotBlank() && isWebUrl(dest)) add(WidgetAction(label, dest))
+                val parsedActions = buildList {
+                    val arr = json.optJSONArray("actions") ?: JSONArray()
+                    for (i in 0 until minOf(arr.length(), 3)) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val label = obj.optString("label").trim().take(22)
+                        val dest = obj.optString("url").trim()
+                        if (label.isNotBlank() && isWebUrl(dest)) add(WidgetAction(label, dest))
+                    }
                 }
-            }
 
-            val rawKind = json.optString("kind", "text").lowercase()
-            val rawMode = json.optString("colorMode", COLOR_DYNAMIC).lowercase()
-            WidgetDesign(
-                id = json.optString("id").ifBlank { "w_${System.currentTimeMillis()}" },
-                url = url,
-                title = json.optString("title", "Your widget").ifBlank { "Your widget" }.take(46),
-                subtitle = json.optString("subtitle").take(96),
-                buttonLabel = json.optString("buttonLabel", "Open").ifBlank { "Open" }.take(18),
-                imageUri = json.optString("imageUri"),
-                imageUrl = json.optString("imageUrl"),
-                cachedImagePath = json.optString("cachedImagePath"),
-                backgroundColor = validHex(json.optString("backgroundColor"), "#1C2521"),
-                textColor = validHex(json.optString("textColor"), "#EAF2EE"),
-                accentColor = validHex(json.optString("accentColor"), "#A5D0BC"),
-                colorMode = if (rawMode in allowedColorModes) rawMode else COLOR_DYNAMIC,
-                cornerStyle = json.optString("cornerStyle", "system"),
-                sizePreset = json.optString("sizePreset", "4x2"),
-                kind = if (rawKind in allowedKinds) rawKind else "text",
-                eyebrow = json.optString("eyebrow").take(28),
-                metricValue = json.optString("metricValue").take(16),
-                metricLabel = json.optString("metricLabel").take(42),
-                progressPercent = json.optInt("progressPercent", 0).coerceIn(0, 100),
-                items = parsedItems,
-                actions = parsedActions,
-                designNotes = json.optString("designNotes").take(160)
-            )
-        } catch (_: Exception) {
-            null
+                val rawKind = json.optString("kind", "text").lowercase()
+                val rawMode = json.optString("colorMode", COLOR_DYNAMIC).lowercase()
+                WidgetDesign(
+                    id = json.optString("id").ifBlank { "w_${System.currentTimeMillis()}" },
+                    url = url,
+                    title = json.optString("title", "Your widget").ifBlank { "Your widget" }.take(46),
+                    subtitle = json.optString("subtitle").take(96),
+                    buttonLabel = json.optString("buttonLabel", "Open").ifBlank { "Open" }.take(18),
+                    imageUri = json.optString("imageUri"),
+                    imageUrl = json.optString("imageUrl"),
+                    cachedImagePath = json.optString("cachedImagePath"),
+                    backgroundColor = validHex(json.optString("backgroundColor"), "#1C2521"),
+                    textColor = validHex(json.optString("textColor"), "#EAF2EE"),
+                    accentColor = validHex(json.optString("accentColor"), "#A5D0BC"),
+                    colorMode = if (rawMode in allowedColorModes) rawMode else COLOR_DYNAMIC,
+                    cornerStyle = json.optString("cornerStyle", "system"),
+                    sizePreset = json.optString("sizePreset", "4x2"),
+                    kind = if (rawKind in allowedKinds) rawKind else "text",
+                    eyebrow = json.optString("eyebrow").take(28),
+                    metricValue = json.optString("metricValue").take(16),
+                    metricLabel = json.optString("metricLabel").take(42),
+                    progressPercent = json.optInt("progressPercent", 0).coerceIn(0, 100),
+                    items = parsedItems,
+                    actions = parsedActions,
+                    designNotes = json.optString("designNotes").take(160)
+                )
+            } catch (_: Exception) {
+                null
+            }
         }
 
         fun isWebUrl(value: String): Boolean = try {
