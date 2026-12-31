@@ -24,14 +24,33 @@ data class LatestBuildInfo(
     val update: AppUpdate?,
     val error: String? = null
 ) {
-    val isUpdateAvailable: Boolean get() = latestCode != null && latestCode > installedCode
-    val isUpToDate: Boolean get() = latestCode != null && latestCode == installedCode
-    val isInstalledNewer: Boolean get() = latestCode != null && latestCode < installedCode
+    val isSameName: Boolean
+        get() = latestName != null &&
+            AppUpdateChecker.normalizeVersionName(latestName)
+                .equals(AppUpdateChecker.normalizeVersionName(installedName), ignoreCase = true)
+
+    val isUpdateAvailable: Boolean
+        get() = update != null && latestCode != null && !isSameName && latestCode > installedCode
+
+    val isUpToDate: Boolean
+        get() = latestName != null && (isSameName || (latestCode != null && latestCode == installedCode))
+
+    val isInstalledNewer: Boolean
+        get() = latestCode != null && !isSameName && latestCode < installedCode
 }
 
 object AppUpdateChecker {
     private const val LATEST_API =
         "https://api.github.com/repos/liveshine/Widgets/releases/latest"
+
+    fun normalizeVersionName(raw: String): String {
+        return raw.trim()
+            .removePrefix("Widget Studio")
+            .trim()
+            .removePrefix("v")
+            .removePrefix("V")
+            .trim()
+    }
 
     fun currentVersionLabel(context: Context): String {
         return try {
@@ -87,7 +106,9 @@ object AppUpdateChecker {
             val body = release.optString("body")
             val code = Regex("(?m)^VERSION_CODE=(\\d+)\\s*$").find(body)?.groupValues?.getOrNull(1)?.toLongOrNull()
             val name = Regex("(?m)^VERSION_NAME=([^\\r\\n]+)").find(body)?.groupValues?.getOrNull(1)?.trim()
+                ?: release.optString("tag_name").takeIf { it.isNotBlank() }
                 ?: release.optString("name", "Latest")
+            val cleanLatestName = normalizeVersionName(name).ifBlank { name }
             val sha = Regex("(?m)^SHA256=([A-Fa-f0-9]{64})\\s*$").find(body)?.groupValues?.getOrNull(1)?.lowercase()
             val published = release.optString("published_at").take(10).ifBlank { null }
             val assets = release.optJSONArray("assets")
@@ -107,8 +128,9 @@ object AppUpdateChecker {
                     }
                 }
             }
-            val latestAppUpdate = if (code != null && (apkUrl != null || fallbackUrl != null)) {
-                AppUpdate(code, name, apkUrl ?: fallbackUrl.orEmpty(), sha)
+            val isSame = cleanLatestName.equals(normalizeVersionName(installedName), ignoreCase = true)
+            val latestAppUpdate = if (!isSame && code != null && code > installedCode && (apkUrl != null || fallbackUrl != null)) {
+                AppUpdate(code, cleanLatestName, apkUrl ?: fallbackUrl.orEmpty(), sha)
             } else {
                 null
             }
@@ -116,7 +138,7 @@ object AppUpdateChecker {
                 installedCode = installedCode,
                 installedName = installedName,
                 latestCode = code,
-                latestName = name,
+                latestName = cleanLatestName,
                 publishedDate = published,
                 update = latestAppUpdate
             )

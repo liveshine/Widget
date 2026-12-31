@@ -131,6 +131,12 @@ export default function App() {
     notify('Removed widget from library');
   };
 
+  const handleRestoreExamples = () => {
+    setLibrary(SEED_WIDGETS);
+    setActiveDesign(SEED_WIDGETS[0]);
+    notify('Restored 4 example widgets');
+  };
+
   const handleDownloadZip = async () => {
     setDownloading(true);
     try {
@@ -169,6 +175,7 @@ export default function App() {
             onToggleDark={() => setThemePrefs((prev) => ({ ...prev, dark: !prev.dark }))}
             onSelectFromLibrary={(design) => setActiveDesign(design)}
             onDeleteFromLibrary={handleDelete}
+            onRestoreExamples={handleRestoreExamples}
             onGenerated={handleGenerated}
             onOpenRepoFiles={() => setActiveTab('export')}
             onNotify={notify}

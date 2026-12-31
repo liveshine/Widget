@@ -187,9 +187,119 @@ object WidgetPreferences {
     private const val PREFS = "link_widget_designs"
     private const val LATEST = "latest_design"
     private const val RECENT = "recent_designs"
+    private const val DEFAULTS_SEEDED = "defaults_seeded_v1"
+
+    val SAMPLE_WIDGETS: List<WidgetDesign> = listOf(
+        WidgetDesign(
+            id = "sample-progress-study",
+            url = "https://developer.android.com/develop/ui/compose/glance",
+            title = "Study sprint",
+            subtitle = "Next chapter: Dynamic Color tokens and TextClock",
+            buttonLabel = "Resume",
+            backgroundColor = "#1C2521",
+            textColor = "#EAF2EE",
+            accentColor = "#A5D0BC",
+            colorMode = WidgetDesign.COLOR_DYNAMIC,
+            cornerStyle = "system",
+            sizePreset = "4x2",
+            kind = "progress",
+            eyebrow = "Focus plan",
+            metricValue = "68%",
+            metricLabel = "17 of 25 lessons done",
+            progressPercent = 68,
+            designNotes = "Customize the title, progress slider, or color preset anytime."
+        ),
+        WidgetDesign(
+            id = "sample-metric-run",
+            url = "https://fit.google.com",
+            title = "Weekly distance",
+            subtitle = "4.2 km left to reach your target",
+            buttonLabel = "Open log",
+            backgroundColor = "#2A1F1C",
+            textColor = "#F6ECE8",
+            accentColor = "#E8AE96",
+            colorMode = WidgetDesign.COLOR_CUSTOM,
+            cornerStyle = "system",
+            sizePreset = "2x2",
+            kind = "metric",
+            eyebrow = "Running",
+            metricValue = "24.8 km",
+            metricLabel = "This week",
+            progressPercent = 86,
+            designNotes = "Swap the metric value and unit label without AI."
+        ),
+        WidgetDesign(
+            id = "sample-list-today",
+            url = "",
+            title = "Daily checklist",
+            subtitle = "Three calm priorities for today",
+            buttonLabel = "Edit",
+            backgroundColor = "#1C2521",
+            textColor = "#EAF2EE",
+            accentColor = "#A5D0BC",
+            colorMode = WidgetDesign.COLOR_CUSTOM,
+            cornerStyle = "rounded",
+            sizePreset = "4x3",
+            kind = "list",
+            eyebrow = "Today",
+            items = listOf(
+                "Review study notes",
+                "Walk 20 minutes",
+                "Plan tomorrow evening"
+            ),
+            designNotes = "Add or edit checklist lines directly in Customize."
+        ),
+        WidgetDesign(
+            id = "sample-actions-hub",
+            url = "https://docs.google.com",
+            title = "Workspace links",
+            subtitle = "Jump straight into your daily tools",
+            buttonLabel = "Open",
+            backgroundColor = "#1B2133",
+            textColor = "#E8EDFB",
+            accentColor = "#A9BAFA",
+            colorMode = WidgetDesign.COLOR_CUSTOM,
+            cornerStyle = "system",
+            sizePreset = "4x2",
+            kind = "actions",
+            eyebrow = "Shortcuts",
+            actions = listOf(
+                WidgetAction("Docs", "https://docs.google.com"),
+                WidgetAction("Calendar", "https://calendar.google.com"),
+                WidgetAction("Mail", "https://mail.google.com")
+            ),
+            designNotes = "Tweak the title, eyebrow, or switch to Dynamic color."
+        )
+    )
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun seedDefaultsIfEmpty(context: Context) {
+        val p = prefs(context)
+        if (p.getBoolean(DEFAULTS_SEEDED, false)) return
+        val existing = getRecent(context)
+        if (existing.isEmpty()) {
+            val json = JSONArray().apply { SAMPLE_WIDGETS.forEach { put(it.toJson()) } }
+            p.edit()
+                .putString(LATEST, SAMPLE_WIDGETS.first().toJson())
+                .putString(RECENT, json.toString())
+                .putBoolean(DEFAULTS_SEEDED, true)
+                .apply()
+        } else {
+            p.edit().putBoolean(DEFAULTS_SEEDED, true).apply()
+        }
+    }
+
+    fun restoreExamples(context: Context): List<WidgetDesign> {
+        val json = JSONArray().apply { SAMPLE_WIDGETS.forEach { put(it.toJson()) } }
+        prefs(context).edit()
+            .putString(LATEST, SAMPLE_WIDGETS.first().toJson())
+            .putString(RECENT, json.toString())
+            .putBoolean(DEFAULTS_SEEDED, true)
+            .apply()
+        return SAMPLE_WIDGETS
+    }
 
     fun saveLatest(context: Context, design: WidgetDesign) {
         val recent = getRecent(context)

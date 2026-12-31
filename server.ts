@@ -321,11 +321,19 @@ app.post('/api/fetch-link-meta', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/check-connection', async (_req: Request, res: Response) => {
+const ALLOWED_MODELS = new Set(['gemini-helium', 'gemini-3.5-flash-lite']);
+const ALLOWED_EFFORTS = new Set(['minimal', 'low', 'medium', 'high']);
+
+function resolveModel(raw: unknown): string {
+  return typeof raw === 'string' && ALLOWED_MODELS.has(raw) ? raw : 'gemini-helium';
+}
+
+app.post('/api/check-connection', async (req: Request, res: Response) => {
+  const model = resolveModel(req.body?.model);
   try {
     const ai = getAiClient();
     const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
+      model,
       input: 'Reply with OK.',
       store: false,
     });
@@ -334,7 +342,7 @@ app.post('/api/check-connection', async (_req: Request, res: Response) => {
       res.status(502).json({ ok: false, error: 'Gemini returned an empty reply.' });
       return;
     }
-    res.json({ ok: true, model: 'gemini-helium' });
+    res.json({ ok: true, model });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Connection failed.';
     res.status(message.includes('GEMINI_API_KEY') ? 500 : 502).json({
@@ -359,6 +367,9 @@ app.post('/api/generate-widget', async (req: Request, res: Response) => {
   ) as ColorMode;
   const darkTheme = Boolean(body.darkTheme);
   const seedColor = typeof body.seedColor === 'string' ? body.seedColor : '#4A7C64';
+  const model = resolveModel(body.model);
+  const rawEffort = typeof body.effort === 'string' ? body.effort.trim().toLowerCase() : 'auto';
+  const effort = ALLOWED_EFFORTS.has(rawEffort) ? rawEffort : 'auto';
   const providedMeta = body.pageMetadata && typeof body.pageMetadata === 'object' ? body.pageMetadata : null;
 
   if (rawUrl && !isSafeWebUrl(rawUrl)) {
@@ -409,10 +420,13 @@ app.post('/api/generate-widget', async (req: Request, res: Response) => {
   try {
     const ai = getAiClient();
     const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
+      model,
       input: prompt,
       system_instruction: SYSTEM_INSTRUCTION,
       store: false,
+      ...(effort !== 'auto'
+        ? { generation_config: { thinking_level: effort as 'minimal' | 'low' | 'medium' | 'high' } }
+        : {}),
       response_format: {
         type: 'text',
         mime_type: 'application/json',

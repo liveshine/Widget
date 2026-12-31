@@ -155,7 +155,10 @@ private fun WidgetStudioApp(
     var imageUri by remember { mutableStateOf("") }
     var isFetchingLink by remember { mutableStateOf(false) }
     var isGenerating by remember { mutableStateOf(false) }
-    var latest by remember { mutableStateOf(WidgetPreferences.getLatest(context)) }
+    var latest by remember {
+        WidgetPreferences.seedDefaultsIfEmpty(context)
+        mutableStateOf(WidgetPreferences.getLatest(context))
+    }
     var recent by remember { mutableStateOf(WidgetPreferences.getRecent(context)) }
     var hasKey by remember { mutableStateOf(ApiKeyVault.hasSavedKey(context)) }
     val settingsPrefs = remember {
@@ -168,6 +171,14 @@ private fun WidgetStudioApp(
                 ?: GeminiClient.DEFAULT_MODEL
         )
     }
+    var activeEffort by remember {
+        mutableStateOf(
+            settingsPrefs.getString("gemini_effort", GeminiClient.DEFAULT_EFFORT)
+                ?.takeIf { it.isNotBlank() }
+                ?: GeminiClient.DEFAULT_EFFORT
+        )
+    }
+    var discoveredModels by remember { mutableStateOf<List<String>>(emptyList()) }
     var connectionState by remember { mutableStateOf<ConnectionResult?>(null) }
     var isTestingConnection by remember { mutableStateOf(false) }
     val installedVersionLabel = remember { AppUpdateChecker.currentVersionLabel(context) }
@@ -398,7 +409,8 @@ private fun WidgetStudioApp(
                                         sizePreset = sizePreset,
                                         templateHint = template,
                                         colorMode = colorMode,
-                                        isDarkTheme = darkTheme
+                                        isDarkTheme = darkTheme,
+                                        effort = activeEffort
                                     )
                                     val cachedPath = WidgetImageCache.cacheIfNeeded(context, outcome.design)
                                     outcome.design.copy(cachedImagePath = cachedPath) to outcome.usedModel
@@ -406,6 +418,10 @@ private fun WidgetStudioApp(
                                 if (usedModel != activeModel) {
                                     activeModel = usedModel
                                     settingsPrefs.edit().putString("gemini_model", usedModel).apply()
+                                    if (activeEffort !in GeminiClient.supportedEfforts(usedModel)) {
+                                        activeEffort = GeminiClient.DEFAULT_EFFORT
+                                        settingsPrefs.edit().putString("gemini_effort", activeEffort).apply()
+                                    }
                                 }
                                 WidgetPreferences.saveLatest(context, result)
                                 LinkGlanceWidget().updateAll(context)
@@ -454,6 +470,12 @@ private fun WidgetStudioApp(
                 onDelete = { design ->
                     WidgetPreferences.deleteRecent(context, design.id)
                     recent = WidgetPreferences.getRecent(context)
+                },
+                onRestoreExamples = {
+                    val examples = WidgetPreferences.restoreExamples(context)
+                    recent = examples
+                    latest = examples.firstOrNull()
+                    scope.launch { snackbar.showSnackbar("Restored 4 example widgets.") }
                 }
             )
 
@@ -461,6 +483,21 @@ private fun WidgetStudioApp(
                 padding = innerPadding,
                 hasSavedKey = hasKey,
                 activeModel = activeModel,
+                activeEffort = activeEffort,
+                discoveredModels = discoveredModels,
+                onSelectModel = { modelId ->
+                    activeModel = modelId
+                    settingsPrefs.edit().putString("gemini_model", modelId).apply()
+                    if (activeEffort !in GeminiClient.supportedEfforts(modelId)) {
+                        activeEffort = GeminiClient.DEFAULT_EFFORT
+                        settingsPrefs.edit().putString("gemini_effort", activeEffort).apply()
+                    }
+                    scope.launch { snackbar.showSnackbar("Model set to $modelId") }
+                },
+                onSelectEffort = { effort ->
+                    activeEffort = effort
+                    settingsPrefs.edit().putString("gemini_effort", effort).apply()
+                },
                 installedVersionLabel = installedVersionLabel,
                 latestBuildInfo = latestBuildInfo,
                 isCheckingBuild = isCheckingBuild,
@@ -477,7 +514,7 @@ private fun WidgetStudioApp(
                         val msg = when {
                             info.error != null -> info.error
                             info.isUpdateAvailable -> "Newer build available: v${info.latestName}"
-                            info.isUpToDate -> "You are on the latest release."
+                            info.isSameName || info.isUpToDate -> "You already have the latest build."
                             else -> "Installed build is newer than latest release."
                         }
                         snackbar.showSnackbar(msg)
@@ -507,8 +544,13 @@ private fun WidgetStudioApp(
                             connectionState = result
                             isTestingConnection = false
                             if (result is ConnectionResult.Connected) {
+                                discoveredModels = result.modelIds
                                 activeModel = result.model
                                 settingsPrefs.edit().putString("gemini_model", result.model).apply()
+                                if (activeEffort !in GeminiClient.supportedEfforts(result.model)) {
+                                    activeEffort = GeminiClient.DEFAULT_EFFORT
+                                    settingsPrefs.edit().putString("gemini_effort", activeEffort).apply()
+                                }
                                 snackbar.showSnackbar("Connected using ${result.model}")
                             } else if (result is ConnectionResult.Failed) {
                                 snackbar.showSnackbar(result.message)
@@ -520,8 +562,13 @@ private fun WidgetStudioApp(
                     ApiKeyVault.clear(context)
                     hasKey = false
                     connectionState = null
+                    discoveredModels = emptyList()
                     activeModel = GeminiClient.DEFAULT_MODEL
-                    settingsPrefs.edit().remove("gemini_model").apply()
+                    activeEffort = GeminiClient.DEFAULT_EFFORT
+                    settingsPrefs.edit()
+                        .remove("gemini_model")
+                        .remove("gemini_effort")
+                        .apply()
                     scope.launch { snackbar.showSnackbar("Saved key removed.") }
                 }
             )
@@ -1403,7 +1450,8 @@ private fun LibraryScreen(
     padding: PaddingValues,
     designs: List<WidgetDesign>,
     onSelect: (WidgetDesign) -> Unit,
-    onDelete: (WidgetDesign) -> Unit
+    onDelete: (WidgetDesign) -> Unit,
+    onRestoreExamples: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     if (designs.isEmpty()) {
@@ -1420,7 +1468,7 @@ private fun LibraryScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 24.dp, vertical = 32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -1438,10 +1486,16 @@ private fun LibraryScreen(
                     }
                     Text("No saved widgets yet", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Create a widget to see it saved here for reuse.",
+                        "Create a widget or reload the 4 starter examples.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant
                     )
+                    FilledTonalButton(
+                        onClick = onRestoreExamples,
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text("Load 4 examples", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -1781,6 +1835,10 @@ private fun SettingsScreen(
     padding: PaddingValues,
     hasSavedKey: Boolean,
     activeModel: String,
+    activeEffort: String,
+    discoveredModels: List<String>,
+    onSelectModel: (String) -> Unit,
+    onSelectEffort: (String) -> Unit,
     installedVersionLabel: String,
     latestBuildInfo: LatestBuildInfo?,
     isCheckingBuild: Boolean,
@@ -1963,6 +2021,109 @@ private fun SettingsScreen(
         }
 
         item {
+            val presetIds = remember { GeminiClient.MODEL_PRESETS.map { it.id }.toSet() }
+            val extraModels = discoveredModels.filterNot { it in presetIds }
+            val supportedEfforts = GeminiClient.supportedEfforts(activeModel)
+            StudioCard {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        SettingsIconBadge(Icons.Rounded.AutoAwesome)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("AI model & effort", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Active: $activeModel · ${GeminiClient.effortLabel(activeEffort)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Model",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(GeminiClient.MODEL_PRESETS) { option ->
+                                val selected = activeModel == option.id
+                                Surface(
+                                    onClick = { onSelectModel(option.id) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                                    contentColor = if (selected) scheme.onPrimaryContainer else scheme.onSurface
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                        Text(option.label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            option.tier,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (selected) scheme.onPrimaryContainer.copy(alpha = 0.8f) else scheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            items(extraModels) { modelId ->
+                                val selected = activeModel == modelId
+                                Surface(
+                                    onClick = { onSelectModel(modelId) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                                    contentColor = if (selected) scheme.onPrimaryContainer else scheme.onSurface
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                        Text(modelId, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            "From key",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (selected) scheme.onPrimaryContainer.copy(alpha = 0.8f) else scheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            if (supportedEfforts.size > 1) "Thinking effort" else "Thinking effort (not configurable for this model)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(supportedEfforts) { effort ->
+                                val active = activeEffort == effort
+                                Surface(
+                                    onClick = { onSelectEffort(effort) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (active) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                                    contentColor = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant
+                                ) {
+                                    Text(
+                                        GeminiClient.effortLabel(effort),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
             StudioCard {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -2010,6 +2171,7 @@ private fun SettingsScreen(
                                     info == null -> "Fetching from liveshine/Widgets…"
                                     latestError != null -> latestError
                                     info.isUpdateAvailable -> "Newer build available${info.publishedDate?.let { " · $it" } ?: ""}"
+                                    info.isSameName -> "Same build name installed — you are up to date."
                                     info.isUpToDate -> "You are up to date${info.publishedDate?.let { " · $it" } ?: ""}"
                                     else -> "Installed build is newer than the latest release."
                                 },

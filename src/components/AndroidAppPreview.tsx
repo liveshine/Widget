@@ -61,6 +61,7 @@ interface AndroidAppPreviewProps {
   onToggleDark: () => void;
   onSelectFromLibrary: (design: WidgetDesign) => void;
   onDeleteFromLibrary: (id: string) => void;
+  onRestoreExamples: () => void;
   onGenerated: (design: WidgetDesign) => void;
   onOpenRepoFiles: () => void;
   onNotify: (message: string) => void;
@@ -129,7 +130,35 @@ interface LatestBuildSnapshot {
   error: string | null;
 }
 
-const INSTALLED_BUILD_LABEL = 'v0.3.14-preview (Build 14)';
+const INSTALLED_BUILD_NAME = '0.3.14-preview';
+const INSTALLED_BUILD_CODE = 14;
+const INSTALLED_BUILD_LABEL = `v${INSTALLED_BUILD_NAME} (Build ${INSTALLED_BUILD_CODE})`;
+
+function normalizeVersionName(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^Widget Studio\s*/i, '')
+    .replace(/^[vV]/, '')
+    .trim();
+}
+
+const AI_MODEL_OPTIONS = [
+  { id: 'gemini-3.5-flash-lite', label: '3.5 Flash Lite', tier: 'Free · Fast' },
+  { id: 'gemini-helium', label: 'Gemini Helium', tier: 'Free · Smart' },
+] as const;
+
+const EFFORT_OPTIONS = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'minimal', label: 'Minimal' },
+  { id: 'low', label: 'Low' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'high', label: 'High' },
+] as const;
+
+type WebModelId = (typeof AI_MODEL_OPTIONS)[number]['id'];
+type WebEffortId = (typeof EFFORT_OPTIONS)[number]['id'];
+
+const AI_PREFS_KEY = 'widget_studio_ai_prefs_v1';
 
 const SAMPLE_COVER = '/src/assets/images/media_ambient_cover_1798698781411.jpg';
 
@@ -146,6 +175,7 @@ export function AndroidAppPreview({
   onToggleDark,
   onSelectFromLibrary,
   onDeleteFromLibrary,
+  onRestoreExamples,
   onGenerated,
   onOpenRepoFiles,
   onNotify,
@@ -166,8 +196,43 @@ export function AndroidAppPreview({
   const [showCustomizer, setShowCustomizer] = useState(false);
   const [draftEdit, setDraftEdit] = useState<WidgetDesign | null>(null);
 
-  // In-app GitHub Release updater preview state
-  const [showUpdateCard, setShowUpdateCard] = useState(true);
+  // Selectable AI model & reasoning effort (persisted locally)
+  const [selectedModel, setSelectedModel] = useState<WebModelId>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(AI_PREFS_KEY) || '{}');
+      if (saved.model === 'gemini-3.5-flash-lite' || saved.model === 'gemini-helium') {
+        return saved.model;
+      }
+    } catch {
+      // ignore
+    }
+    return 'gemini-helium';
+  });
+  const [selectedEffort, setSelectedEffort] = useState<WebEffortId>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(AI_PREFS_KEY) || '{}');
+      if (['auto', 'minimal', 'low', 'medium', 'high'].includes(saved.effort)) {
+        return saved.effort as WebEffortId;
+      }
+    } catch {
+      // ignore
+    }
+    return 'auto';
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        AI_PREFS_KEY,
+        JSON.stringify({ model: selectedModel, effort: selectedEffort })
+      );
+    } catch {
+      // ignore
+    }
+  }, [selectedModel, selectedEffort]);
+
+  // In-app GitHub Release updater preview state (hidden until a newer build name is confirmed)
+  const [showUpdateCard, setShowUpdateCard] = useState(false);
   const [simulatingUpdate, setSimulatingUpdate] = useState(false);
   const [updateStatusNote, setUpdateStatusNote] = useState<string | null>(null);
   const [checkingLatest, setCheckingLatest] = useState(false);
@@ -242,7 +307,11 @@ export function AndroidAppPreview({
     setTestingConn(true);
     setConnStatus(null);
     try {
-      const resp = await fetch('/api/check-connection', { method: 'POST' });
+      const resp = await fetch('/api/check-connection', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: selectedModel }),
+      });
       const data = await resp.json();
       if (!resp.ok || !data.ok) {
         const msg = data.error || 'Could not verify Gemini connection.';
@@ -277,6 +346,8 @@ export function AndroidAppPreview({
           colorMode: design.colorMode,
           darkTheme: scheme.dark,
           seedColor: scheme.primary,
+          model: selectedModel,
+          effort: selectedEffort,
           pageMetadata: {
             title: design.title,
             description: design.subtitle,
@@ -330,10 +401,23 @@ export function AndroidAppPreview({
       const codeMatch = body.match(/^VERSION_CODE=(\d+)\s*$/m);
       const nameMatch = body.match(/^VERSION_NAME=([^\r\n]+)/m);
       const code = codeMatch ? Number(codeMatch[1]) : null;
-      const name = nameMatch ? nameMatch[1].trim() : String(release.name || 'Latest');
+      const name = nameMatch
+        ? nameMatch[1].trim()
+        : String(release.tag_name || release.name || 'Latest');
+      const cleanName = normalizeVersionName(name) || name;
       const publishedDate = release.published_at ? String(release.published_at).slice(0, 10) : null;
-      setLatestBuild({ latestName: name, latestCode: code, publishedDate, error: null });
-      showPhoneToast(`Latest release: v${name}${code ? ` (Build ${code})` : ''}`);
+      const isSame =
+        cleanName.toLowerCase() === normalizeVersionName(INSTALLED_BUILD_NAME).toLowerCase();
+      const hasNewer = !isSame && code !== null && code > INSTALLED_BUILD_CODE;
+      setLatestBuild({ latestName: cleanName, latestCode: code, publishedDate, error: null });
+      setShowUpdateCard(hasNewer);
+      showPhoneToast(
+        hasNewer
+          ? `Newer release available: v${cleanName}`
+          : isSame
+            ? 'Same build name installed — up to date.'
+            : `Latest release: v${cleanName}${code ? ` (Build ${code})` : ''}`
+      );
     } catch {
       setLatestBuild({
         latestName: null,
@@ -1319,8 +1403,19 @@ export function AndroidAppPreview({
                               className="mt-1 text-xs"
                               style={{ color: scheme.onSurfaceVariant }}
                             >
-                              Create a widget to see it saved here for reuse.
+                              Create a widget or reload the 4 starter examples.
                             </p>
+                            <button
+                              type="button"
+                              onClick={onRestoreExamples}
+                              className="mt-3 inline-flex h-8 items-center rounded-full px-3.5 text-[11px] font-semibold"
+                              style={{
+                                backgroundColor: scheme.secondaryContainer,
+                                color: scheme.onSecondaryContainer,
+                              }}
+                            >
+                              Load 4 examples
+                            </button>
                           </div>
                         ) : (
                           library.map((item) => {
@@ -1524,7 +1619,7 @@ export function AndroidAppPreview({
                         </div>
 
                         <div
-                          data-testid="apk-latest-build-card"
+                          data-testid="apk-model-effort-card"
                           className="rounded-3xl p-4"
                           style={{
                             backgroundColor: scheme.surfaceLow,
@@ -1539,89 +1634,225 @@ export function AndroidAppPreview({
                                 color: scheme.onPrimaryContainer,
                               }}
                             >
-                              <Info className="h-4 w-4" aria-hidden="true" />
+                              <Sparkles className="h-4 w-4" aria-hidden="true" />
                             </span>
                             <div className="min-w-0">
                               <div
                                 className="text-[13px] font-semibold"
                                 style={{ color: scheme.onSurface }}
                               >
-                                Latest build &amp; updates
+                                AI model &amp; effort
                               </div>
                               <div
                                 className="truncate text-[11px]"
                                 style={{ color: scheme.onSurfaceVariant }}
                               >
-                                Installed: {INSTALLED_BUILD_LABEL}
+                                Active: {selectedModel} · {EFFORT_OPTIONS.find((e) => e.id === selectedEffort)?.label}
                               </div>
                             </div>
                           </div>
-                          <div
-                            className="mt-2.5 rounded-2xl px-3 py-2.5"
-                            style={{ backgroundColor: scheme.surfaceHigh }}
-                          >
-                            <div
-                              className="text-[11px] font-semibold"
-                              style={{ color: scheme.onSurface }}
+
+                          <div className="mt-3 flex flex-col gap-1.5">
+                            <span
+                              className="text-[10px] font-medium"
+                              style={{ color: scheme.onSurfaceVariant }}
                             >
-                              {!latestBuild
-                                ? 'Latest release: tap Check latest'
-                                : latestBuild.error
-                                  ? 'Latest release: unavailable'
-                                  : `Latest release: v${latestBuild.latestName}${latestBuild.latestCode ? ` (Build ${latestBuild.latestCode})` : ''}`}
-                            </div>
-                            <div
-                              className="mt-0.5 text-[10px]"
-                              style={{
-                                color: latestBuild?.error
-                                  ? '#FFB4AB'
-                                  : latestBuild?.latestCode && latestBuild.latestCode > 14
-                                    ? scheme.primary
-                                    : scheme.onSurfaceVariant,
-                              }}
-                            >
-                              {!latestBuild
-                                ? 'Polls liveshine/Widgets latest published release.'
-                                : latestBuild.error
-                                  ? latestBuild.error
-                                  : `Published${latestBuild.publishedDate ? ` · ${latestBuild.publishedDate}` : ''} · SHA-256 verified`}
+                              Model
+                            </span>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {AI_MODEL_OPTIONS.map((opt) => {
+                                const active = selectedModel === opt.id;
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    data-testid={`apk-model-${opt.id}`}
+                                    onClick={() => setSelectedModel(opt.id)}
+                                    className="rounded-2xl px-2.5 py-2 text-left transition-colors"
+                                    style={{
+                                      backgroundColor: active
+                                        ? scheme.primaryContainer
+                                        : scheme.surfaceHigh,
+                                      color: active
+                                        ? scheme.onPrimaryContainer
+                                        : scheme.onSurface,
+                                    }}
+                                  >
+                                    <div className="truncate text-[11px] font-semibold">
+                                      {opt.label}
+                                    </div>
+                                    <div
+                                      className="truncate text-[9px]"
+                                      style={{
+                                        color: active
+                                          ? scheme.onPrimaryContainer
+                                          : scheme.onSurfaceVariant,
+                                      }}
+                                    >
+                                      {opt.tier}
+                                    </div>
+                                  </button>
+                                );
+                              })}
                             </div>
                           </div>
-                          <div className="mt-2.5 flex items-center gap-2">
-                            <button
-                              type="button"
-                              data-testid="apk-check-latest"
-                              disabled={checkingLatest}
-                              onClick={handleCheckLatestBuild}
-                              className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-full text-[11px] font-semibold transition-opacity hover:opacity-90 disabled:opacity-60"
-                              style={{
-                                backgroundColor: scheme.secondaryContainer,
-                                color: scheme.onSecondaryContainer,
-                              }}
+
+                          <div className="mt-3 flex flex-col gap-1.5">
+                            <span
+                              className="text-[10px] font-medium"
+                              style={{ color: scheme.onSurfaceVariant }}
                             >
-                              <RefreshCw
-                                className={`h-3.5 w-3.5 ${checkingLatest ? 'animate-spin' : ''}`}
-                                aria-hidden="true"
-                              />
-                              {checkingLatest ? 'Checking…' : 'Check latest'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setShowUpdateCard(true);
-                                setUpdateStatusNote(null);
-                                setApkTab('create');
-                              }}
-                              className="inline-flex h-9 items-center justify-center rounded-full px-3.5 text-[11px] font-semibold"
-                              style={{
-                                backgroundColor: scheme.primary,
-                                color: scheme.onPrimary,
-                              }}
-                            >
-                              Install latest
-                            </button>
+                              Thinking effort
+                            </span>
+                            <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
+                              {EFFORT_OPTIONS.map((eff) => {
+                                const active = selectedEffort === eff.id;
+                                return (
+                                  <button
+                                    key={eff.id}
+                                    type="button"
+                                    data-testid={`apk-effort-${eff.id}`}
+                                    onClick={() => setSelectedEffort(eff.id)}
+                                    className="shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors"
+                                    style={{
+                                      backgroundColor: active
+                                        ? scheme.secondaryContainer
+                                        : scheme.surfaceHigh,
+                                      color: active
+                                        ? scheme.onSecondaryContainer
+                                        : scheme.onSurfaceVariant,
+                                    }}
+                                  >
+                                    {eff.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
                         </div>
+
+                        {(() => {
+                          const sameName = Boolean(
+                            latestBuild?.latestName &&
+                              normalizeVersionName(latestBuild.latestName).toLowerCase() ===
+                                normalizeVersionName(INSTALLED_BUILD_NAME).toLowerCase()
+                          );
+                          const updateAvailable = Boolean(
+                            latestBuild &&
+                              !latestBuild.error &&
+                              !sameName &&
+                              latestBuild.latestCode !== null &&
+                              latestBuild.latestCode > INSTALLED_BUILD_CODE
+                          );
+                          return (
+                            <div
+                              data-testid="apk-latest-build-card"
+                              className="rounded-3xl p-4"
+                              style={{
+                                backgroundColor: scheme.surfaceLow,
+                                border: `1px solid ${scheme.outlineVariant}6B`,
+                              }}
+                            >
+                              <div className="flex items-center gap-3">
+                                <span
+                                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                                  style={{
+                                    backgroundColor: scheme.primaryContainer,
+                                    color: scheme.onPrimaryContainer,
+                                  }}
+                                >
+                                  <Info className="h-4 w-4" aria-hidden="true" />
+                                </span>
+                                <div className="min-w-0">
+                                  <div
+                                    className="text-[13px] font-semibold"
+                                    style={{ color: scheme.onSurface }}
+                                  >
+                                    Latest build &amp; updates
+                                  </div>
+                                  <div
+                                    className="truncate text-[11px]"
+                                    style={{ color: scheme.onSurfaceVariant }}
+                                  >
+                                    Installed: {INSTALLED_BUILD_LABEL}
+                                  </div>
+                                </div>
+                              </div>
+                              <div
+                                className="mt-2.5 rounded-2xl px-3 py-2.5"
+                                style={{ backgroundColor: scheme.surfaceHigh }}
+                              >
+                                <div
+                                  className="text-[11px] font-semibold"
+                                  style={{ color: scheme.onSurface }}
+                                >
+                                  {!latestBuild
+                                    ? 'Latest release: tap Check latest'
+                                    : latestBuild.error
+                                      ? 'Latest release: unavailable'
+                                      : `Latest release: v${latestBuild.latestName}${latestBuild.latestCode ? ` (Build ${latestBuild.latestCode})` : ''}`}
+                                </div>
+                                <div
+                                  className="mt-0.5 text-[10px]"
+                                  style={{
+                                    color: latestBuild?.error
+                                      ? '#FFB4AB'
+                                      : updateAvailable
+                                        ? scheme.primary
+                                        : scheme.onSurfaceVariant,
+                                  }}
+                                >
+                                  {!latestBuild
+                                    ? 'Compares build name before showing any update.'
+                                    : latestBuild.error
+                                      ? latestBuild.error
+                                      : sameName
+                                        ? 'Same build name installed — you are up to date.'
+                                        : updateAvailable
+                                          ? `Newer build available${latestBuild.publishedDate ? ` · ${latestBuild.publishedDate}` : ''}`
+                                          : 'You already have the latest build.'}
+                                </div>
+                              </div>
+                              <div className="mt-2.5 flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  data-testid="apk-check-latest"
+                                  disabled={checkingLatest}
+                                  onClick={handleCheckLatestBuild}
+                                  className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-full text-[11px] font-semibold transition-opacity hover:opacity-90 disabled:opacity-60"
+                                  style={{
+                                    backgroundColor: scheme.secondaryContainer,
+                                    color: scheme.onSecondaryContainer,
+                                  }}
+                                >
+                                  <RefreshCw
+                                    className={`h-3.5 w-3.5 ${checkingLatest ? 'animate-spin' : ''}`}
+                                    aria-hidden="true"
+                                  />
+                                  {checkingLatest ? 'Checking…' : 'Check latest'}
+                                </button>
+                                {updateAvailable && (
+                                  <button
+                                    type="button"
+                                    data-testid="apk-install-latest"
+                                    onClick={() => {
+                                      setShowUpdateCard(true);
+                                      setUpdateStatusNote(null);
+                                      setApkTab('create');
+                                    }}
+                                    className="inline-flex h-9 items-center justify-center rounded-full px-3.5 text-[11px] font-semibold"
+                                    style={{
+                                      backgroundColor: scheme.primary,
+                                      color: scheme.onPrimary,
+                                    }}
+                                  >
+                                    Install latest
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
                   </div>

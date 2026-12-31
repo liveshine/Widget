@@ -11,7 +11,11 @@ import java.net.SocketTimeoutException
 import java.net.URL
 
 sealed class ConnectionResult {
-    data class Connected(val model: String, val availableModels: Int) : ConnectionResult()
+    data class Connected(
+        val model: String,
+        val availableModels: Int,
+        val modelIds: List<String> = emptyList()
+    ) : ConnectionResult()
     data class Failed(val message: String, val httpCode: Int? = null) : ConnectionResult()
 }
 
@@ -20,8 +24,48 @@ data class GenerateOutcome(
     val usedModel: String
 )
 
+data class ModelOption(
+    val id: String,
+    val label: String,
+    val tier: String
+)
+
 object GeminiClient {
     const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
+    const val DEFAULT_EFFORT = "auto"
+
+    val MODEL_PRESETS = listOf(
+        ModelOption("gemini-3.5-flash-lite", "3.5 Flash Lite", "Free · Fast"),
+        ModelOption("gemini-helium", "Gemini Helium", "Free · Smart"),
+        ModelOption("gemini-2.5-flash", "2.5 Flash", "Balanced"),
+        ModelOption("gemini-2.5-pro", "2.5 Pro", "Deep")
+    )
+
+    fun supportedEfforts(modelId: String): List<String> {
+        val lower = modelId.lowercase()
+        return when {
+            lower.contains("helium") || lower.contains("4-neon") || lower.contains("4-hydrogen") ->
+                listOf("auto", "minimal", "low", "medium", "high", "xhigh")
+            lower.contains("3.5-flash-lite") || lower.contains("gemini-3") ->
+                listOf("auto", "minimal", "low", "medium", "high")
+            lower.contains("4-argon") || lower.contains("4-carbon") ->
+                listOf("auto", "low", "medium", "high")
+            lower.contains("2.5") ->
+                listOf("auto", "low", "medium", "high")
+            else -> listOf("auto")
+        }
+    }
+
+    fun effortLabel(effort: String): String = when (effort) {
+        "auto" -> "Auto"
+        "minimal" -> "Minimal"
+        "low" -> "Low"
+        "medium" -> "Medium"
+        "high" -> "High"
+        "xhigh" -> "X-High"
+        else -> effort.replaceFirstChar { it.uppercase() }
+    }
+
     private const val MAX_ATTEMPTS = 3
     private val RETRYABLE = setOf(429, 500, 502, 503, 504)
     private val SUPPORTED_KINDS = setOf(
@@ -30,9 +74,9 @@ object GeminiClient {
     )
     private val PREFERRED_MODEL_ORDER = listOf(
         "gemini-3.5-flash-lite",
+        "gemini-helium",
         "gemini-2.5-flash-lite",
         "gemini-2.5-flash",
-        "gemini-helium",
         "gemini-3-flash-preview",
         "gemini-2.5-pro"
     )
@@ -53,7 +97,11 @@ object GeminiClient {
                 )
             }
             val chosen = pickBestModel(models, preferredModel)
-            ConnectionResult.Connected(model = chosen, availableModels = models.size)
+            ConnectionResult.Connected(
+                model = chosen,
+                availableModels = models.size,
+                modelIds = models.take(12)
+            )
         } catch (e: HttpFailure) {
             ConnectionResult.Failed(friendlyHttpError(e.code, e.detail), e.code)
         } catch (e: SocketTimeoutException) {
@@ -75,6 +123,7 @@ object GeminiClient {
         templateHint: String = "auto",
         colorMode: String = WidgetDesign.COLOR_DYNAMIC,
         isDarkTheme: Boolean = true,
+        effort: String = DEFAULT_EFFORT,
         onStatus: (String) -> Unit = {}
     ): GenerateOutcome = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
@@ -151,6 +200,7 @@ object GeminiClient {
         """.trimIndent()
 
         var useSchema = true
+        var useThinking = true
         var didAutoSwitchModel = false
         var lastError: Exception? = null
 
@@ -158,6 +208,23 @@ object GeminiClient {
             val genConfig = JSONObject().put("responseMimeType", "application/json")
             if (useSchema) {
                 genConfig.put("responseSchema", schema)
+            }
+            if (useThinking && effort != "auto" && effort in supportedEfforts(modelId)) {
+                val lowerModel = modelId.lowercase()
+                val thinkingObj = if (lowerModel.contains("2.5")) {
+                    val budget = when (effort) {
+                        "low" -> 512
+                        "medium" -> 2048
+                        "high" -> 8192
+                        else -> null
+                    }
+                    budget?.let { JSONObject().put("thinkingBudget", it) }
+                } else {
+                    JSONObject().put("thinkingLevel", effort.uppercase())
+                }
+                if (thinkingObj != null) {
+                    genConfig.put("thinkingConfig", thinkingObj)
+                }
             }
             val request = JSONObject()
                 .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction))))
@@ -194,6 +261,11 @@ object GeminiClient {
                             onStatus("Switching to available model $modelId…")
                             continue
                         }
+                    }
+                    // Retry without thinkingConfig if the selected model rejects effort setting
+                    if (code == 400 && useThinking && detail.contains("thinking", ignoreCase = true) && attempt < MAX_ATTEMPTS - 1) {
+                        useThinking = false
+                        continue
                     }
                     // Retry without strict responseSchema if the model rejects schema features
                     if (code == 400 && useSchema && detail.contains("schema", ignoreCase = true) && attempt < MAX_ATTEMPTS - 1) {

@@ -584,9 +584,119 @@ object WidgetPreferences {
     private const val PREFS = "link_widget_designs"
     private const val LATEST = "latest_design"
     private const val RECENT = "recent_designs"
+    private const val DEFAULTS_SEEDED = "defaults_seeded_v1"
+
+    val SAMPLE_WIDGETS: List<WidgetDesign> = listOf(
+        WidgetDesign(
+            id = "sample-progress-study",
+            url = "https://developer.android.com/develop/ui/compose/glance",
+            title = "Study sprint",
+            subtitle = "Next chapter: Dynamic Color tokens and TextClock",
+            buttonLabel = "Resume",
+            backgroundColor = "#1C2521",
+            textColor = "#EAF2EE",
+            accentColor = "#A5D0BC",
+            colorMode = WidgetDesign.COLOR_DYNAMIC,
+            cornerStyle = "system",
+            sizePreset = "4x2",
+            kind = "progress",
+            eyebrow = "Focus plan",
+            metricValue = "68%",
+            metricLabel = "17 of 25 lessons done",
+            progressPercent = 68,
+            designNotes = "Customize the title, progress slider, or color preset anytime."
+        ),
+        WidgetDesign(
+            id = "sample-metric-run",
+            url = "https://fit.google.com",
+            title = "Weekly distance",
+            subtitle = "4.2 km left to reach your target",
+            buttonLabel = "Open log",
+            backgroundColor = "#2A1F1C",
+            textColor = "#F6ECE8",
+            accentColor = "#E8AE96",
+            colorMode = WidgetDesign.COLOR_CUSTOM,
+            cornerStyle = "system",
+            sizePreset = "2x2",
+            kind = "metric",
+            eyebrow = "Running",
+            metricValue = "24.8 km",
+            metricLabel = "This week",
+            progressPercent = 86,
+            designNotes = "Swap the metric value and unit label without AI."
+        ),
+        WidgetDesign(
+            id = "sample-list-today",
+            url = "",
+            title = "Daily checklist",
+            subtitle = "Three calm priorities for today",
+            buttonLabel = "Edit",
+            backgroundColor = "#1C2521",
+            textColor = "#EAF2EE",
+            accentColor = "#A5D0BC",
+            colorMode = WidgetDesign.COLOR_CUSTOM,
+            cornerStyle = "rounded",
+            sizePreset = "4x3",
+            kind = "list",
+            eyebrow = "Today",
+            items = listOf(
+                "Review study notes",
+                "Walk 20 minutes",
+                "Plan tomorrow evening"
+            ),
+            designNotes = "Add or edit checklist lines directly in Customize."
+        ),
+        WidgetDesign(
+            id = "sample-actions-hub",
+            url = "https://docs.google.com",
+            title = "Workspace links",
+            subtitle = "Jump straight into your daily tools",
+            buttonLabel = "Open",
+            backgroundColor = "#1B2133",
+            textColor = "#E8EDFB",
+            accentColor = "#A9BAFA",
+            colorMode = WidgetDesign.COLOR_CUSTOM,
+            cornerStyle = "system",
+            sizePreset = "4x2",
+            kind = "actions",
+            eyebrow = "Shortcuts",
+            actions = listOf(
+                WidgetAction("Docs", "https://docs.google.com"),
+                WidgetAction("Calendar", "https://calendar.google.com"),
+                WidgetAction("Mail", "https://mail.google.com")
+            ),
+            designNotes = "Tweak the title, eyebrow, or switch to Dynamic color."
+        )
+    )
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun seedDefaultsIfEmpty(context: Context) {
+        val p = prefs(context)
+        if (p.getBoolean(DEFAULTS_SEEDED, false)) return
+        val existing = getRecent(context)
+        if (existing.isEmpty()) {
+            val json = JSONArray().apply { SAMPLE_WIDGETS.forEach { put(it.toJson()) } }
+            p.edit()
+                .putString(LATEST, SAMPLE_WIDGETS.first().toJson())
+                .putString(RECENT, json.toString())
+                .putBoolean(DEFAULTS_SEEDED, true)
+                .apply()
+        } else {
+            p.edit().putBoolean(DEFAULTS_SEEDED, true).apply()
+        }
+    }
+
+    fun restoreExamples(context: Context): List<WidgetDesign> {
+        val json = JSONArray().apply { SAMPLE_WIDGETS.forEach { put(it.toJson()) } }
+        prefs(context).edit()
+            .putString(LATEST, SAMPLE_WIDGETS.first().toJson())
+            .putString(RECENT, json.toString())
+            .putBoolean(DEFAULTS_SEEDED, true)
+            .apply()
+        return SAMPLE_WIDGETS
+    }
 
     fun saveLatest(context: Context, design: WidgetDesign) {
         val recent = getRecent(context)
@@ -624,18 +734,18 @@ object WidgetPreferences {
     }
 
     fun saveForWidget(context: Context, widgetId: Int, design: WidgetDesign) {
-        prefs(context).edit().putString("widget_\$widgetId", design.toJson()).apply()
+        prefs(context).edit().putString("widget_$widgetId", design.toJson()).apply()
     }
 
     fun getForWidget(context: Context, widgetId: Int): WidgetDesign? {
-        val raw = prefs(context).getString("widget_\$widgetId", null)
+        val raw = prefs(context).getString("widget_$widgetId", null)
             ?: prefs(context).getString(LATEST, null)
         return raw?.let { WidgetDesign.fromJson(it) }
     }
 
     fun removeWidgets(context: Context, widgetIds: IntArray) {
         val editor = prefs(context).edit()
-        widgetIds.forEach { editor.remove("widget_\$it") }
+        widgetIds.forEach { editor.remove("widget_$it") }
         editor.apply()
     }
 }
@@ -764,7 +874,11 @@ import java.net.SocketTimeoutException
 import java.net.URL
 
 sealed class ConnectionResult {
-    data class Connected(val model: String, val availableModels: Int) : ConnectionResult()
+    data class Connected(
+        val model: String,
+        val availableModels: Int,
+        val modelIds: List<String> = emptyList()
+    ) : ConnectionResult()
     data class Failed(val message: String, val httpCode: Int? = null) : ConnectionResult()
 }
 
@@ -773,8 +887,48 @@ data class GenerateOutcome(
     val usedModel: String
 )
 
+data class ModelOption(
+    val id: String,
+    val label: String,
+    val tier: String
+)
+
 object GeminiClient {
     const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
+    const val DEFAULT_EFFORT = "auto"
+
+    val MODEL_PRESETS = listOf(
+        ModelOption("gemini-3.5-flash-lite", "3.5 Flash Lite", "Free · Fast"),
+        ModelOption("gemini-helium", "Gemini Helium", "Free · Smart"),
+        ModelOption("gemini-2.5-flash", "2.5 Flash", "Balanced"),
+        ModelOption("gemini-2.5-pro", "2.5 Pro", "Deep")
+    )
+
+    fun supportedEfforts(modelId: String): List<String> {
+        val lower = modelId.lowercase()
+        return when {
+            lower.contains("helium") || lower.contains("4-neon") || lower.contains("4-hydrogen") ->
+                listOf("auto", "minimal", "low", "medium", "high", "xhigh")
+            lower.contains("3.5-flash-lite") || lower.contains("gemini-3") ->
+                listOf("auto", "minimal", "low", "medium", "high")
+            lower.contains("4-argon") || lower.contains("4-carbon") ->
+                listOf("auto", "low", "medium", "high")
+            lower.contains("2.5") ->
+                listOf("auto", "low", "medium", "high")
+            else -> listOf("auto")
+        }
+    }
+
+    fun effortLabel(effort: String): String = when (effort) {
+        "auto" -> "Auto"
+        "minimal" -> "Minimal"
+        "low" -> "Low"
+        "medium" -> "Medium"
+        "high" -> "High"
+        "xhigh" -> "X-High"
+        else -> effort.replaceFirstChar { it.uppercase() }
+    }
+
     private const val MAX_ATTEMPTS = 3
     private val RETRYABLE = setOf(429, 500, 502, 503, 504)
     private val SUPPORTED_KINDS = setOf(
@@ -783,9 +937,9 @@ object GeminiClient {
     )
     private val PREFERRED_MODEL_ORDER = listOf(
         "gemini-3.5-flash-lite",
+        "gemini-helium",
         "gemini-2.5-flash-lite",
         "gemini-2.5-flash",
-        "gemini-helium",
         "gemini-3-flash-preview",
         "gemini-2.5-pro"
     )
@@ -806,7 +960,11 @@ object GeminiClient {
                 )
             }
             val chosen = pickBestModel(models, preferredModel)
-            ConnectionResult.Connected(model = chosen, availableModels = models.size)
+            ConnectionResult.Connected(
+                model = chosen,
+                availableModels = models.size,
+                modelIds = models.take(12)
+            )
         } catch (e: HttpFailure) {
             ConnectionResult.Failed(friendlyHttpError(e.code, e.detail), e.code)
         } catch (e: SocketTimeoutException) {
@@ -828,6 +986,7 @@ object GeminiClient {
         templateHint: String = "auto",
         colorMode: String = WidgetDesign.COLOR_DYNAMIC,
         isDarkTheme: Boolean = true,
+        effort: String = DEFAULT_EFFORT,
         onStatus: (String) -> Unit = {}
     ): GenerateOutcome = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
@@ -904,6 +1063,7 @@ object GeminiClient {
         """.trimIndent()
 
         var useSchema = true
+        var useThinking = true
         var didAutoSwitchModel = false
         var lastError: Exception? = null
 
@@ -911,6 +1071,23 @@ object GeminiClient {
             val genConfig = JSONObject().put("responseMimeType", "application/json")
             if (useSchema) {
                 genConfig.put("responseSchema", schema)
+            }
+            if (useThinking && effort != "auto" && effort in supportedEfforts(modelId)) {
+                val lowerModel = modelId.lowercase()
+                val thinkingObj = if (lowerModel.contains("2.5")) {
+                    val budget = when (effort) {
+                        "low" -> 512
+                        "medium" -> 2048
+                        "high" -> 8192
+                        else -> null
+                    }
+                    budget?.let { JSONObject().put("thinkingBudget", it) }
+                } else {
+                    JSONObject().put("thinkingLevel", effort.uppercase())
+                }
+                if (thinkingObj != null) {
+                    genConfig.put("thinkingConfig", thinkingObj)
+                }
             }
             val request = JSONObject()
                 .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction))))
@@ -947,6 +1124,11 @@ object GeminiClient {
                             onStatus("Switching to available model $modelId…")
                             continue
                         }
+                    }
+                    // Retry without thinkingConfig if the selected model rejects effort setting
+                    if (code == 400 && useThinking && detail.contains("thinking", ignoreCase = true) && attempt < MAX_ATTEMPTS - 1) {
+                        useThinking = false
+                        continue
                     }
                     // Retry without strict responseSchema if the model rejects schema features
                     if (code == 400 && useSchema && detail.contains("schema", ignoreCase = true) && attempt < MAX_ATTEMPTS - 1) {
@@ -1317,14 +1499,33 @@ data class LatestBuildInfo(
     val update: AppUpdate?,
     val error: String? = null
 ) {
-    val isUpdateAvailable: Boolean get() = latestCode != null && latestCode > installedCode
-    val isUpToDate: Boolean get() = latestCode != null && latestCode == installedCode
-    val isInstalledNewer: Boolean get() = latestCode != null && latestCode < installedCode
+    val isSameName: Boolean
+        get() = latestName != null &&
+            AppUpdateChecker.normalizeVersionName(latestName)
+                .equals(AppUpdateChecker.normalizeVersionName(installedName), ignoreCase = true)
+
+    val isUpdateAvailable: Boolean
+        get() = update != null && latestCode != null && !isSameName && latestCode > installedCode
+
+    val isUpToDate: Boolean
+        get() = latestName != null && (isSameName || (latestCode != null && latestCode == installedCode))
+
+    val isInstalledNewer: Boolean
+        get() = latestCode != null && !isSameName && latestCode < installedCode
 }
 
 object AppUpdateChecker {
     private const val LATEST_API =
         "https://api.github.com/repos/liveshine/Widgets/releases/latest"
+
+    fun normalizeVersionName(raw: String): String {
+        return raw.trim()
+            .removePrefix("Widget Studio")
+            .trim()
+            .removePrefix("v")
+            .removePrefix("V")
+            .trim()
+    }
 
     fun currentVersionLabel(context: Context): String {
         return try {
@@ -1380,7 +1581,9 @@ object AppUpdateChecker {
             val body = release.optString("body")
             val code = Regex("(?m)^VERSION_CODE=(\\\\d+)\\\\s*$").find(body)?.groupValues?.getOrNull(1)?.toLongOrNull()
             val name = Regex("(?m)^VERSION_NAME=([^\\\\r\\\\n]+)").find(body)?.groupValues?.getOrNull(1)?.trim()
+                ?: release.optString("tag_name").takeIf { it.isNotBlank() }
                 ?: release.optString("name", "Latest")
+            val cleanLatestName = normalizeVersionName(name).ifBlank { name }
             val sha = Regex("(?m)^SHA256=([A-Fa-f0-9]{64})\\\\s*$").find(body)?.groupValues?.getOrNull(1)?.lowercase()
             val published = release.optString("published_at").take(10).ifBlank { null }
             val assets = release.optJSONArray("assets")
@@ -1400,8 +1603,9 @@ object AppUpdateChecker {
                     }
                 }
             }
-            val latestAppUpdate = if (code != null && (apkUrl != null || fallbackUrl != null)) {
-                AppUpdate(code, name, apkUrl ?: fallbackUrl.orEmpty(), sha)
+            val isSame = cleanLatestName.equals(normalizeVersionName(installedName), ignoreCase = true)
+            val latestAppUpdate = if (!isSame && code != null && code > installedCode && (apkUrl != null || fallbackUrl != null)) {
+                AppUpdate(code, cleanLatestName, apkUrl ?: fallbackUrl.orEmpty(), sha)
             } else {
                 null
             }
@@ -1409,7 +1613,7 @@ object AppUpdateChecker {
                 installedCode = installedCode,
                 installedName = installedName,
                 latestCode = code,
-                latestName = name,
+                latestName = cleanLatestName,
                 publishedDate = published,
                 update = latestAppUpdate
             )
