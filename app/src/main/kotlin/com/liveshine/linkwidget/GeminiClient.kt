@@ -141,12 +141,17 @@ object GeminiClient {
             .put("type", "OBJECT")
             .put("properties", JSONObject()
                 .put("kind", JSONObject().put("type", "STRING"))
+                .put("visualStyle", JSONObject().put("type", "STRING"))
                 .put("eyebrow", JSONObject().put("type", "STRING"))
                 .put("title", JSONObject().put("type", "STRING"))
                 .put("subtitle", JSONObject().put("type", "STRING"))
                 .put("metricValue", JSONObject().put("type", "STRING"))
                 .put("metricLabel", JSONObject().put("type", "STRING"))
                 .put("progressPercent", JSONObject().put("type", "INTEGER"))
+                .put("currentValue", JSONObject().put("type", "INTEGER"))
+                .put("targetValue", JSONObject().put("type", "INTEGER"))
+                .put("stepSize", JSONObject().put("type", "INTEGER"))
+                .put("liveSource", JSONObject().put("type", "STRING"))
                 .put("items", JSONObject().put("type", "ARRAY").put("items", JSONObject().put("type", "STRING")))
                 .put("actions", JSONObject().put("type", "ARRAY").put("items",
                     JSONObject().put("type", "OBJECT").put("properties", JSONObject()
@@ -162,31 +167,32 @@ object GeminiClient {
                 .put("designNotes", JSONObject().put("type", "STRING"))
             )
             .put("required", JSONArray(listOf(
-                "kind", "eyebrow", "title", "subtitle", "metricValue", "metricLabel",
-                "progressPercent", "items", "actions", "buttonLabel",
+                "kind", "visualStyle", "eyebrow", "title", "subtitle", "metricValue", "metricLabel",
+                "progressPercent", "currentValue", "targetValue", "stepSize", "liveSource",
+                "items", "actions", "buttonLabel",
                 "backgroundColor", "textColor", "accentColor", "imageUrl", "designNotes"
             )))
 
         val systemInstruction = """
             You are a senior Android Material 3 and Jetpack Glance widget designer.
-            Craft calm, balanced, glanceable, AND EASILY CUSTOMIZABLE home-screen widgets for Android 15 / Material You.
-            Return ONLY one valid JSON object with keys: kind, eyebrow, title, subtitle, metricValue, metricLabel, progressPercent, items, actions, buttonLabel, backgroundColor, textColor, accentColor, imageUrl, designNotes.
+            Craft modern, layered Bento, interactive home-screen widgets for Android 15 / Material You.
+            Return ONLY one valid JSON object with keys: kind, visualStyle, eyebrow, title, subtitle, metricValue, metricLabel, progressPercent, currentValue, targetValue, stepSize, liveSource, items, actions, buttonLabel, backgroundColor, textColor, accentColor, imageUrl, designNotes.
             Rules:
-            - kind must be one of: text, image, metric, progress, list, actions, clock, calendar, media.
-            - Modular editable design: populate eyebrow, title, subtitle, and buttonLabel cleanly as independent short slots so the user can edit any word, number, progress percent, list item, or color later in the app without calling AI again.
+            - Prefer the 6 interactive templates: progress, list, metric, clock, calendar, actions. Only use text/image/media if explicitly asked.
+            - visualStyle must be one of: bento, glass, bold, minimal.
+            - liveSource must be one of: none, weather, crypto, fx, quote (set weather/crypto/fx/quote only if user wants live auto-updating data).
+            - For progress/habit widgets, provide realistic targetValue (e.g. 8 glasses, 100%, 30 mins), currentValue, stepSize (e.g. 1 or 10), and matching progressPercent so the home-screen -/+ buttons work immediately!
+            - For list widgets, supply 3-4 concise checkable tasks in items so users can tick/untick them right on the home screen.
+            - Modular editable design: keep eyebrow, title, subtitle, buttonLabel short and independent for zero-AI tweaking later.
             - Natural Sentence case or Title Case; avoid shouting ALL CAPS.
-            - Crisp hierarchy: titles <= 46 chars, subtitles <= 96 chars, verbs on buttons ("Resume", "Listen", "Open").
-            - Never invent live data, fake times, fake weather, or unverified URLs.
-            - For clock widgets, leave time out of text fields because Android TextClock renders live time.
-            - For progress widgets, always include a realistic starter progressPercent (0-100) only if implied or requested; otherwise use 0.
-            - Action URLs must match the Source URL or URLs written inside the user prompt verbatim.
-            - Tonal palette harmony: refined Material 3 surfaces (avoid harsh #000000 + neon lime unless asked).
+            - For clock widgets, omit time numbers because Android TextClock renders live time.
+            - Action URLs must match Source URL or URLs written inside the user prompt verbatim.
             - Guarantee WCAG AA contrast: textColor >= 4.5:1 and accentColor >= 3.0:1 vs backgroundColor.
-            - designNotes: one short tip naming which fields (e.g. progress, label, items, colors) the user can customize directly.
+            - designNotes: one short tip naming which fields or interactive controls the user can customize.
         """.trimIndent()
 
         val prompt = """
-            Design a customizable Material 3 Android home-screen widget.
+            Design an interactive Bento Material 3 Android home-screen widget.
             Template hint: $requestedKind
             Target size: $sizePreset
             Color mode: $colorMode (system theme: ${if (isDarkTheme) "dark" else "light"})
@@ -196,7 +202,7 @@ object GeminiClient {
             Preview image: ${metadata.imageUrl}
             Local image attached: ${if (imageUri.isBlank()) "no" else "yes"}
             User request: ${instruction.take(700)}
-            Keep every field short, cleanly separated, and easy for the user to tweak manually later.
+            Make it crisp, interactive (ring +/- counters, checkable list rows, live feed refresh, or shortcut grid), and easy to customize later.
         """.trimIndent()
 
         var useSchema = true

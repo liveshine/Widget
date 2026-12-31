@@ -6,26 +6,39 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import com.liveshine.linkwidget.ui.theme.WidgetStudioTheme
@@ -48,15 +61,17 @@ class WidgetConfigureActivity : ComponentActivity() {
             return
         }
 
+        WidgetPreferences.seedDefaultsIfEmpty(this)
         val designs = WidgetPreferences.getRecent(this)
 
         setContent {
             WidgetStudioTheme {
                 val scope = rememberCoroutineScope()
+                val scheme = MaterialTheme.colorScheme
                 Scaffold(
                     topBar = {
                         TopAppBar(
-                            title = { Text("Choose a widget") },
+                            title = { Text("Choose a widget", fontWeight = FontWeight.SemiBold) },
                             actions = { TextButton(onClick = { finish() }) { Text("Cancel") } }
                         )
                     }
@@ -68,9 +83,9 @@ class WidgetConfigureActivity : ComponentActivity() {
                         ) {
                             Text("No saved widgets yet", style = MaterialTheme.typography.titleLarge)
                             Text(
-                                "Open Widget Studio to create your first Material 3 widget.",
+                                "Open Widget Studio to create your first interactive widget.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = scheme.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 8.dp)
                             )
                         }
@@ -81,10 +96,15 @@ class WidgetConfigureActivity : ComponentActivity() {
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(designs, key = { it.id }) { design ->
-                                ElevatedCard(
-                                    colors = CardDefaults.elevatedCardColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainer
-                                    ),
+                                val isDynamic = design.colorMode == WidgetDesign.COLOR_DYNAMIC
+                                val bg = if (isDynamic) scheme.surfaceContainer else Color(design.background())
+                                val fg = if (isDynamic) scheme.onSurface else Color(design.foreground())
+                                val accent = if (isDynamic) scheme.primary else Color(design.accent())
+                                val muted = if (isDynamic) scheme.onSurfaceVariant else fg.copy(alpha = 0.72f)
+                                Surface(
+                                    shape = RoundedCornerShape(24.dp),
+                                    color = bg,
+                                    border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         scope.launch {
                                             WidgetPreferences.saveForWidget(this@WidgetConfigureActivity, widgetId, design)
@@ -97,22 +117,78 @@ class WidgetConfigureActivity : ComponentActivity() {
                                         }
                                     }
                                 ) {
-                                    Column(modifier = Modifier.padding(16.dp)) {
-                                        Text(
-                                            design.kind.replaceFirstChar { it.uppercase() } + " · " + design.colorMode,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(design.title, style = MaterialTheme.typography.titleMedium)
-                                        if (design.subtitle.isNotBlank()) {
-                                            Row(modifier = Modifier.padding(top = 4.dp)) {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(99.dp))
+                                                    .background(accent.copy(alpha = 0.16f))
+                                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                                            ) {
                                                 Text(
-                                                    design.subtitle,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    "${design.visualStyle.replaceFirstChar { it.uppercase() }} · ${design.kind}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = accent,
+                                                    fontWeight = FontWeight.SemiBold
                                                 )
                                             }
+                                            Box(
+                                                modifier = Modifier.size(10.dp).clip(CircleShape).background(accent)
+                                            )
                                         }
+                                        Text(
+                                            design.title,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = fg,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (design.kind == "progress") {
+                                            LinearProgressIndicator(
+                                                progress = { (design.progressPercent / 100f).coerceIn(0f, 1f) },
+                                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)),
+                                                color = accent,
+                                                trackColor = fg.copy(alpha = 0.14f)
+                                            )
+                                            Text(
+                                                design.metricLabel.ifBlank { "${design.progressPercent}% complete" },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = muted
+                                            )
+                                        } else if (design.kind == "metric" && design.metricValue.isNotBlank()) {
+                                            Text(
+                                                design.metricValue,
+                                                style = MaterialTheme.typography.headlineSmall,
+                                                color = accent,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        } else if (design.kind == "list" && design.items.isNotEmpty()) {
+                                            design.items.take(2).forEach { row ->
+                                                Text("• $row", style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        } else if (design.subtitle.isNotBlank()) {
+                                            Text(
+                                                design.subtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = muted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            "Tap to place on home screen",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = accent
+                                        )
                                     }
                                 }
                             }

@@ -112,6 +112,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -495,6 +496,26 @@ private fun WidgetStudioApp(
                         snackbar.showSnackbar("Saved changes to ${edited.title}")
                     }
                 },
+                onQuickUpdate = { updated ->
+                    WidgetPreferences.updateWidgetAndLibrary(context, -1, updated)
+                    latest = updated
+                    recent = WidgetPreferences.getRecent(context)
+                    scope.launch { LinkGlanceWidget().updateAll(context) }
+                },
+                onRefreshLive = { target ->
+                    scope.launch {
+                        try {
+                            val refreshed = LiveFeedClient.refreshDesign(target)
+                            WidgetPreferences.updateWidgetAndLibrary(context, -1, refreshed)
+                            latest = refreshed
+                            recent = WidgetPreferences.getRecent(context)
+                            LinkGlanceWidget().updateAll(context)
+                            snackbar.showSnackbar("Synced ${refreshed.title}")
+                        } catch (e: Exception) {
+                            snackbar.showSnackbar("Live refresh failed: ${e.message ?: "try again"}")
+                        }
+                    }
+                },
                 onPin = {
                     val mgr = AppWidgetManager.getInstance(context)
                     if (Build.VERSION.SDK_INT >= 26 && mgr.isRequestPinAppWidgetSupported) {
@@ -677,15 +698,18 @@ private fun CreateScreen(
     latest: WidgetDesign?,
     onGenerate: () -> Unit,
     onApplyCustomDesign: (WidgetDesign) -> Unit,
+    onQuickUpdate: (WidgetDesign) -> Unit,
+    onRefreshLive: (WidgetDesign) -> Unit,
     onPin: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     var showCustomizer by remember { mutableStateOf(false) }
     var draftEdit by remember { mutableStateOf<WidgetDesign?>(null) }
     var promptGoal by remember { mutableStateOf<String?>(null) }
-    var promptTone by remember { mutableStateOf("Calm") }
+    var promptTone by remember { mutableStateOf("Bento") }
+    var showOptionalLink by remember { mutableStateOf(url.isNotBlank()) }
 
-    val templates = listOf("auto", "progress", "metric", "clock", "calendar", "list", "actions", "media", "image", "text")
+    val templates = listOf("auto", "progress", "list", "metric", "clock", "calendar", "actions")
     val sizes = listOf("2x1", "2x2", "4x2", "4x3")
     val colorModes = listOf(
         Triple(WidgetDesign.COLOR_DYNAMIC, "Dynamic", Icons.Rounded.Palette),
@@ -902,7 +926,12 @@ private fun CreateScreen(
                         draftPrompt = prompt,
                         draftUrl = url,
                         previewKind = previewKind,
-                        colorMode = effectiveColorMode
+                        colorMode = effectiveColorMode,
+                        onQuickUpdate = { updated ->
+                            if (showCustomizer) draftEdit = updated
+                            onQuickUpdate(updated)
+                        },
+                        onRefreshLive = onRefreshLive
                     )
                 }
             }
@@ -943,75 +972,29 @@ private fun CreateScreen(
             }
         }
 
-        // Tonal Composer Card (Link + Fetch + Prompt)
+        // Tonal Composer Card (Interactive Presets + Prompt + Collapsible Optional Link)
         item {
             StudioCard {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            "Link (optional)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = scheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            TextField(
-                                value = url,
-                                onValueChange = onUrlChange,
-                                placeholder = { Text("https://example.com", fontSize = 13.sp) },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Rounded.Link,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                singleLine = true,
-                                shape = RoundedCornerShape(16.dp),
-                                colors = fieldColors,
-                                modifier = Modifier.weight(1f)
-                            )
-                            FilledTonalButton(
-                                onClick = onFetchLink,
-                                enabled = !isFetchingLink,
-                                shape = RoundedCornerShape(16.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                modifier = Modifier.height(52.dp)
-                            ) {
-                                if (isFetchingLink) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Text("Fetch", fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                    }
-
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            "Quick prompt builder",
+                            "Style presets",
                             style = MaterialTheme.typography.labelSmall,
                             color = scheme.onSurfaceVariant,
                             fontWeight = FontWeight.Medium
                         )
                         val goals = listOf(
-                            Triple("Track goal", "progress", "Create a customizable progress tracker widget with an editable title, short subtitle, button label, and adjustable progress slider at 65%"),
-                            Triple("Daily glance", "metric", "Create a customizable hero metric widget with an editable number, unit label, status line, and quick action button"),
-                            Triple("Checklist", "list", "Create a customizable checklist widget with 3 short editable task items, a concise title, and calm Material 3 spacing"),
-                            Triple("Quick links", "actions", "Create a customizable shortcut widget with editable button labels and clean high-contrast pills"),
-                            Triple("Highlight", "text", "Create a customizable focus card with an editable eyebrow tag, crisp headline, supporting line, and action verb")
+                            Triple("Habit ring", "progress", "Create an interactive Bento habit ring widget with target 8 glasses, current 5, step +1, and clean −/+ controls"),
+                            Triple("Checklist", "list", "Create an interactive Bento checklist widget with 4 concise daily tasks that can be ticked off on the home screen"),
+                            Triple("Live weather", "metric", "Create a Glass live weather widget with Open-Meteo temperature, condition label, and hourly trend sparkline"),
+                            Triple("Live crypto", "metric", "Create a Glass live Bitcoin price widget showing BTC/USD, 24h change, and sparkline trend"),
+                            Triple("Calm clock", "clock", "Create a calm Bento digital clock widget with a clean focus window chip"),
+                            Triple("Link grid", "actions", "Create a bold Bento 2x2 shortcut hub widget with 4 high-contrast launcher tiles")
                         )
-                        val tones = listOf("Calm", "Minimal", "Bold")
+                        val tones = listOf("Bento", "Glass", "Bold", "Minimal")
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(goals) { (label, kindHint, basePrompt) ->
                                 val selected = promptGoal == label
@@ -1019,7 +1002,7 @@ private fun CreateScreen(
                                     onClick = {
                                         promptGoal = label
                                         onTemplateSelect(kindHint)
-                                        onPromptChange("$basePrompt. Style: $promptTone Material 3 palette.")
+                                        onPromptChange("$basePrompt. Visual style: ${promptTone.lowercase()}.")
                                     },
                                     shape = RoundedCornerShape(10.dp),
                                     color = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
@@ -1042,7 +1025,7 @@ private fun CreateScreen(
                                         promptTone = tone
                                         val g = goals.firstOrNull { it.first == promptGoal }
                                         if (g != null) {
-                                            onPromptChange("${g.third}. Style: $tone Material 3 palette.")
+                                            onPromptChange("${g.third}. Visual style: ${tone.lowercase()}.")
                                         }
                                     },
                                     shape = RoundedCornerShape(999.dp),
@@ -1073,7 +1056,7 @@ private fun CreateScreen(
                             onValueChange = onPromptChange,
                             placeholder = {
                                 Text(
-                                    "Pick a quick builder above or describe a customizable widget…",
+                                    "Pick a preset above or describe a habit ring, checklist, or live feed…",
                                     fontSize = 13.sp
                                 )
                             },
@@ -1083,6 +1066,54 @@ private fun CreateScreen(
                             colors = fieldColors,
                             modifier = Modifier.fillMaxWidth()
                         )
+                    }
+
+                    TextButton(
+                        onClick = { showOptionalLink = !showOptionalLink },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        modifier = Modifier.height(30.dp)
+                    ) {
+                        Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            if (showOptionalLink) "Hide optional link" else "Add optional link",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showOptionalLink) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            TextField(
+                                value = url,
+                                onValueChange = onUrlChange,
+                                placeholder = { Text("https://example.com", fontSize = 13.sp) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(16.dp),
+                                colors = fieldColors,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilledTonalButton(
+                                onClick = onFetchLink,
+                                enabled = !isFetchingLink,
+                                shape = RoundedCornerShape(16.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                modifier = Modifier.height(52.dp)
+                            ) {
+                                if (isFetchingLink) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Text("Fetch", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1279,7 +1310,9 @@ private fun MiniWidgetCanvas(
     draftPrompt: String,
     draftUrl: String,
     previewKind: String,
-    colorMode: String
+    colorMode: String,
+    onQuickUpdate: (WidgetDesign) -> Unit = {},
+    onRefreshLive: (WidgetDesign) -> Unit = {}
 ) {
     val scheme = MaterialTheme.colorScheme
     val useDynamic = colorMode == WidgetDesign.COLOR_DYNAMIC
@@ -1308,37 +1341,43 @@ private fun MiniWidgetCanvas(
     val colorSpring = spring<Color>(stiffness = Spring.StiffnessMediumLow)
     val bgColor by animateColorAsState(targetValue = targetBg, animationSpec = colorSpring, label = "widgetBg")
     val fgColor by animateColorAsState(targetValue = targetFg, animationSpec = colorSpring, label = "widgetFg")
+    val tileBg = fgColor.copy(alpha = 0.09f)
     val mutedColor = fgColor.copy(alpha = 0.72f)
     val accentColor by animateColorAsState(targetValue = targetAccent, animationSpec = colorSpring, label = "widgetAccent")
     val onAccentColor by animateColorAsState(targetValue = targetOnAccent, animationSpec = colorSpring, label = "widgetOnAccent")
 
-    val titleText = latest?.title?.ifBlank { null }
-        ?: draftPrompt.trim().take(36).ifBlank {
+    val activeDesign = latest ?: WidgetDesign(
+        title = draftPrompt.trim().take(36).ifBlank {
             when (previewKind) {
-                "metric" -> "Daily focus"
+                "metric" -> "London"
                 "clock" -> "Morning glance"
                 "calendar" -> "Up next today"
-                "list" -> "Quick checklist"
-                "actions" -> "Quick shortcuts"
-                "media" -> "Now playing"
-                "image" -> "Saved highlight"
-                "text" -> "Reading list"
-                else -> "Study sprint"
+                "list" -> "Today's focus"
+                "actions" -> "Workspace hub"
+                else -> "Daily hydration"
             }
-        }
-    val subtitleText = latest?.subtitle?.ifBlank { null }
-        ?: draftUrl.trim().take(40).ifBlank {
+        },
+        subtitle = draftUrl.trim().take(40).ifBlank {
             when (previewKind) {
-                "metric" -> "38 min ahead of yesterday"
-                "clock" -> "Synced with your wallpaper"
+                "metric" -> "Tap Refresh for live data"
+                "clock" -> "Deep focus window"
                 "calendar" -> "Design review at 2:30 PM"
-                "actions" -> "Tap to jump straight in"
-                "media" -> "Ambient Focus Mix"
-                else -> "Describe a widget below to customize"
+                else -> "Interactive Bento widget"
             }
-        }
-    val eyebrowText = latest?.eyebrow?.ifBlank { null } ?: previewKind.replaceFirstChar { it.uppercase() }
-    val progressPct = latest?.progressPercent ?: 68
+        },
+        kind = previewKind,
+        eyebrow = previewKind.replaceFirstChar { it.uppercase() },
+        progressPercent = 63,
+        currentValue = 5,
+        targetValue = 8,
+        stepSize = 1,
+        metricValue = "18°C",
+        metricLabel = "5 of 8 glasses",
+        items = listOf("Review morning plan", "Deep work sprint", "Walk 20 min"),
+        checkedItems = listOf(true, false, false)
+    )
+
+    val progressPct = activeDesign.progressPercent
     val animatedProgress by animateFloatAsState(
         targetValue = (progressPct / 100f).coerceIn(0f, 1f),
         animationSpec = spring(
@@ -1347,13 +1386,10 @@ private fun MiniWidgetCanvas(
         ),
         label = "widgetProgress"
     )
-    val metricValueText = latest?.metricValue?.ifBlank { null } ?: "4.2h"
-    val metricLabelText = latest?.metricLabel?.ifBlank { null } ?: "Focus today"
-    val buttonLabelText = latest?.buttonLabel?.ifBlank { null } ?: "Open"
-    val targetCornerDp = when (latest?.cornerStyle) {
+    val targetCornerDp = when (activeDesign.cornerStyle) {
         "rounded" -> 28.dp
-        "compact" -> 14.dp
-        else -> 22.dp
+        "compact" -> 16.dp
+        else -> 24.dp
     }
     val cornerDp by animateDpAsState(
         targetValue = targetCornerDp,
@@ -1368,7 +1404,14 @@ private fun MiniWidgetCanvas(
         shape = RoundedCornerShape(cornerDp),
         color = bgColor,
         contentColor = fgColor,
-        border = BorderStroke(1.dp, fgColor.copy(alpha = 0.08f)),
+        border = BorderStroke(
+            width = if (activeDesign.visualStyle == WidgetDesign.STYLE_GLASS) 1.5.dp else 1.dp,
+            color = if (activeDesign.visualStyle == WidgetDesign.STYLE_GLASS) {
+                accentColor.copy(alpha = 0.35f)
+            } else {
+                fgColor.copy(alpha = 0.1f)
+            }
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize(
@@ -1378,206 +1421,334 @@ private fun MiniWidgetCanvas(
                 )
             )
     ) {
-        AnimatedContent(
-            targetState = Triple(latest?.id ?: "draft", previewKind, latest?.sizePreset ?: "4x2"),
-            label = "widgetSwitch",
-            transitionSpec = {
-                val enter = fadeIn(animationSpec = tween(220)) + scaleIn(
-                    initialScale = 0.94f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
-                        stiffness = Spring.StiffnessMediumLow
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(shape = RoundedCornerShape(999.dp), color = tileBg, contentColor = accentColor) {
+                    Text(
+                        activeDesign.eyebrow.ifBlank { activeDesign.visualStyle.replaceFirstChar { it.uppercase() } },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                     )
-                )
-                val exit = fadeOut(animationSpec = tween(140))
-                (enter togetherWith exit).using(SizeTransform(clip = false))
-            }
-        ) { (_, activeKind, _) ->
-        when (activeKind) {
-            "progress" -> {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                }
+                if (previewKind == "list" && activeDesign.items.isNotEmpty()) {
+                    Text(
+                        "${activeDesign.completedCount()}/${activeDesign.items.size}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = mutedColor,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                } else if (activeDesign.liveSource != WidgetDesign.LIVE_NONE && latest != null) {
+                    Surface(
+                        onClick = { onRefreshLive(latest) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = tileBg,
+                        contentColor = accentColor
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(eyebrowText, style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.SemiBold)
-                            Text(titleText, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Text(
-                            "$progressPct%",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = accentColor,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    LinearProgressIndicator(
-                        progress = { animatedProgress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(999.dp)),
-                        color = accentColor,
-                        trackColor = fgColor.copy(alpha = 0.14f),
-                        strokeCap = StrokeCap.Round,
-                        gapSize = 0.dp,
-                        drawStopIndicator = {}
-                    )
-                    Text(subtitleText, style = MaterialTheme.typography.bodySmall, color = mutedColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-
-            "metric" -> {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(eyebrowText, style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.SemiBold)
-                        Text(metricValueText, style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold), color = fgColor)
-                        Text(metricLabelText, style = MaterialTheme.typography.bodySmall, color = mutedColor, maxLines = 1)
-                    }
-                    Surface(shape = RoundedCornerShape(999.dp), color = accentColor, contentColor = onAccentColor) {
-                        Text(
-                            buttonLabelText,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                        )
-                    }
-                }
-            }
-
-            "clock" -> {
-                val nowTime = remember {
-                    SimpleDateFormat("h:mm", Locale.getDefault()).format(Date())
-                }
-                val nowDate = remember {
-                    SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date())
-                }
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(nowDate, style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.SemiBold)
-                        Text(nowTime, style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold), color = fgColor)
-                    }
-                    Column(horizontalAlignment = Alignment.End, modifier = Modifier.weight(1f)) {
-                        Text(titleText, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(subtitleText, style = MaterialTheme.typography.bodySmall, color = mutedColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-
-            "calendar" -> {
-                val dayNum = remember { SimpleDateFormat("d", Locale.getDefault()).format(Date()) }
-                val monthName = remember { SimpleDateFormat("MMM", Locale.getDefault()).format(Date()).uppercase(Locale.getDefault()) }
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Surface(shape = RoundedCornerShape(16.dp), color = accentColor, contentColor = onAccentColor) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(monthName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                            Text(dayNum, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold))
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(eyebrowText, style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.SemiBold)
-                        Text(titleText, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(subtitleText, style = MaterialTheme.typography.bodySmall, color = mutedColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-
-            "list" -> {
-                val rows = if (latest != null && latest.items.isNotEmpty()) {
-                    latest.items.take(3)
-                } else {
-                    listOf("Review notes", "Finish chapter 4", "Prep slides")
-                }
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(titleText, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    rows.forEach { entry ->
                         Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(accentColor)
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(12.dp))
+                            Text(
+                                activeDesign.lastUpdated.ifBlank { "Sync" },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold
                             )
-                            Text(entry, style = MaterialTheme.typography.bodySmall, color = fgColor.copy(alpha = 0.9f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
             }
 
-            "actions" -> {
-                val chips = if (latest != null && latest.actions.isNotEmpty()) {
-                    latest.actions.take(3).map { it.label }
-                } else {
-                    listOf("Open", "Notes", "Focus")
+            AnimatedContent(
+                targetState = Triple(activeDesign.id, previewKind, activeDesign.visualStyle),
+                label = "widgetSwitch",
+                transitionSpec = {
+                    val enter = fadeIn(animationSpec = tween(220)) + scaleIn(
+                        initialScale = 0.95f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioLowBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    )
+                    val exit = fadeOut(animationSpec = tween(140))
+                    (enter togetherWith exit).using(SizeTransform(clip = false))
                 }
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(eyebrowText, style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.SemiBold)
-                        Text(titleText, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        chips.forEachIndexed { idx, label ->
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (idx == 0) accentColor else fgColor.copy(alpha = 0.12f),
-                                contentColor = if (idx == 0) onAccentColor else fgColor
-                            ) {
+            ) { (_, activeKind, _) ->
+                when (activeKind) {
+                    "progress" -> {
+                        val ringLabel = if (activeDesign.targetValue != 100 && activeDesign.targetValue > 0) {
+                            "${activeDesign.currentValue}/${activeDesign.targetValue}"
+                        } else {
+                            "$progressPct%"
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Box(modifier = Modifier.size(72.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(
+                                    progress = { animatedProgress },
+                                    modifier = Modifier.fillMaxSize(),
+                                    strokeWidth = 7.dp,
+                                    color = accentColor,
+                                    trackColor = tileBg,
+                                    strokeCap = StrokeCap.Round,
+                                    gapSize = 0.dp
+                                )
                                 Text(
-                                    label,
+                                    ringLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = fgColor
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(activeDesign.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    activeDesign.metricLabel.ifBlank { activeDesign.subtitle },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = accentColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Surface(
+                                        onClick = { onQuickUpdate(activeDesign.adjustProgress(-1)) },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = tileBg,
+                                        contentColor = fgColor
+                                    ) {
+                                        Text(
+                                            "−",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    Surface(
+                                        onClick = { onQuickUpdate(activeDesign.adjustProgress(1)) },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = accentColor,
+                                        contentColor = onAccentColor
+                                    ) {
+                                        Text(
+                                            "+${activeDesign.stepSize.coerceAtLeast(1)}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    "list" -> {
+                        val checked = activeDesign.normalizedChecked()
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(activeDesign.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            activeDesign.items.take(4).forEachIndexed { idx, rowLabel ->
+                                val isDone = checked.getOrElse(idx) { false }
+                                Surface(
+                                    onClick = { onQuickUpdate(activeDesign.toggleChecklistItem(idx)) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = tileBg,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(if (isDone) accentColor else Color.Transparent),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (isDone) {
+                                                Icon(Icons.Rounded.Check, contentDescription = null, tint = onAccentColor, modifier = Modifier.size(13.dp))
+                                            } else {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(mutedColor.copy(alpha = 0.25f))
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            rowLabel,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
+                                            ),
+                                            color = if (isDone) mutedColor else fgColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    "metric" -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(activeDesign.title, style = MaterialTheme.typography.labelMedium, color = mutedColor, maxLines = 1)
+                                Text(
+                                    activeDesign.metricValue.ifBlank { "—" },
+                                    style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = accentColor
+                                )
+                                Text(
+                                    activeDesign.metricLabel.ifBlank { activeDesign.subtitle },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = fgColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (activeDesign.liveSource != WidgetDesign.LIVE_NONE && latest != null) {
+                                Surface(
+                                    onClick = { onRefreshLive(latest) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = accentColor,
+                                    contentColor = onAccentColor
+                                ) {
+                                    Text(
+                                        "Refresh",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    "clock" -> {
+                        val nowTime = remember { SimpleDateFormat("h:mm", Locale.getDefault()).format(Date()) }
+                        val nowDate = remember { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date()) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text(nowTime, style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold), color = fgColor)
+                                Text(nowDate, style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.SemiBold)
+                            }
+                            Surface(shape = RoundedCornerShape(14.dp), color = tileBg, contentColor = accentColor) {
+                                Text(
+                                    activeDesign.subtitle.ifBlank { "Focus" },
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    "calendar" -> {
+                        val dayNum = remember { SimpleDateFormat("d", Locale.getDefault()).format(Date()) }
+                        val dayName = remember { SimpleDateFormat("EEE", Locale.getDefault()).format(Date()).uppercase(Locale.getDefault()) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(shape = RoundedCornerShape(16.dp), color = accentColor, contentColor = onAccentColor) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(dayName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                    Text(dayNum, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold))
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                val rows = activeDesign.items.ifEmpty { listOf(activeDesign.title) }.take(2)
+                                rows.forEach { ev ->
+                                    Surface(shape = RoundedCornerShape(10.dp), color = tileBg, modifier = Modifier.fillMaxWidth()) {
+                                        Text(
+                                            ev,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = fgColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    "actions" -> {
+                        val chips = if (activeDesign.actions.isNotEmpty()) {
+                            activeDesign.actions.take(4).map { it.label }
+                        } else {
+                            listOf("Docs", "Calendar", "Mail", "Drive")
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(activeDesign.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            chips.chunked(2).forEachIndexed { rIdx, pair ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    pair.forEachIndexed { cIdx, label ->
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = if (rIdx == 0 && cIdx == 0) accentColor else tileBg,
+                                            contentColor = if (rIdx == 0 && cIdx == 0) onAccentColor else fgColor,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(
+                                                "$label ↗",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(activeDesign.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(activeDesign.subtitle, style = MaterialTheme.typography.bodySmall, color = mutedColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            Surface(shape = RoundedCornerShape(999.dp), color = accentColor, contentColor = onAccentColor) {
+                                Text(
+                                    activeDesign.buttonLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                                 )
                             }
                         }
                     }
                 }
             }
-
-            else -> {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(eyebrowText, style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.SemiBold)
-                        Text(titleText, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(subtitleText, style = MaterialTheme.typography.bodySmall, color = mutedColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                    Surface(shape = RoundedCornerShape(999.dp), color = accentColor, contentColor = onAccentColor) {
-                        Text(
-                            buttonLabelText,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                        )
-                    }
-                }
-            }
-        }
         }
     }
 }
@@ -1812,21 +1983,119 @@ private fun CustomizeWidgetCard(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            val visualStyles = listOf(
+                WidgetDesign.STYLE_BENTO to "Bento",
+                WidgetDesign.STYLE_GLASS to "Glass",
+                WidgetDesign.STYLE_BOLD to "Bold",
+                WidgetDesign.STYLE_MINIMAL to "Minimal"
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Visual style", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(scheme.surfaceContainerHigh)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    visualStyles.forEach { (id, label) ->
+                        val active = design.visualStyle == id
+                        Surface(
+                            onClick = { onChange(design.copy(visualStyle = id)) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) scheme.secondaryContainer else Color.Transparent,
+                            contentColor = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+
             if (design.kind == "progress") {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Progress", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                        Text("${design.progressPercent}%", style = MaterialTheme.typography.labelSmall, color = scheme.primary, fontWeight = FontWeight.Bold)
+                        Text("${design.progressPercent}% (${design.currentValue}/${design.targetValue})", style = MaterialTheme.typography.labelSmall, color = scheme.primary, fontWeight = FontWeight.Bold)
                     }
                     Slider(
                         value = design.progressPercent.toFloat(),
-                        onValueChange = { onChange(design.copy(progressPercent = it.toInt().coerceIn(0, 100))) },
+                        onValueChange = { pct ->
+                            val p = pct.toInt().coerceIn(0, 100)
+                            val cur = ((p / 100f) * design.targetValue.coerceAtLeast(1)).toInt()
+                            onChange(design.copy(progressPercent = p, currentValue = cur))
+                        },
                         valueRange = 0f..100f
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        TextField(
+                            value = design.targetValue.toString(),
+                            onValueChange = { raw ->
+                                val t = raw.filter { it.isDigit() }.toIntOrNull()?.coerceIn(1, 9999) ?: 100
+                                val cur = design.currentValue.coerceIn(0, t)
+                                onChange(design.copy(targetValue = t, currentValue = cur, progressPercent = ((cur * 100f) / t).toInt()))
+                            },
+                            label = { Text("Goal target", fontSize = 11.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = fieldColors,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextField(
+                            value = design.stepSize.toString(),
+                            onValueChange = { raw ->
+                                val s = raw.filter { it.isDigit() }.toIntOrNull()?.coerceIn(1, 500) ?: 1
+                                onChange(design.copy(stepSize = s))
+                            },
+                            label = { Text("+/− step", fontSize = 11.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = fieldColors,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
 
             if (design.kind == "metric") {
+                val feedOptions = listOf(
+                    WidgetDesign.LIVE_NONE to "Manual",
+                    WidgetDesign.LIVE_WEATHER to "Weather",
+                    WidgetDesign.LIVE_CRYPTO to "BTC",
+                    WidgetDesign.LIVE_FX to "EUR/USD",
+                    WidgetDesign.LIVE_QUOTE to "Quote"
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Live data feed (no key needed)", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(feedOptions) { (id, label) ->
+                            val active = design.liveSource == id
+                            Surface(
+                                onClick = { onChange(design.copy(liveSource = id)) },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (active) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                                contentColor = if (active) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+                            ) {
+                                Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp))
+                            }
+                        }
+                    }
+                    if (design.liveSource == WidgetDesign.LIVE_WEATHER) {
+                        TextField(
+                            value = design.liveCity,
+                            onValueChange = { onChange(design.copy(liveCity = it.take(40))) },
+                            label = { Text("City name", fontSize = 11.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = fieldColors,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     TextField(
                         value = design.metricValue,
@@ -1854,9 +2123,10 @@ private fun CustomizeWidgetCard(
                     value = design.items.joinToString("\n"),
                     onValueChange = { raw ->
                         val parsed = raw.split("\n").map { it.trim().take(70) }.filter { it.isNotBlank() }.take(5)
-                        onChange(design.copy(items = parsed))
+                        val checked = List(parsed.size) { idx -> design.checkedItems.getOrElse(idx) { false } }
+                        onChange(design.copy(items = parsed, checkedItems = checked))
                     },
-                    label = { Text("Items (one per line)", fontSize = 11.sp) },
+                    label = { Text("Checklist items (one per line)", fontSize = 11.sp) },
                     minLines = 2,
                     maxLines = 4,
                     shape = RoundedCornerShape(14.dp),

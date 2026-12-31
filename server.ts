@@ -65,6 +65,28 @@ const WIDGET_RESPONSE_SCHEMA = {
       type: 'integer',
       description: '0-100 integer for progress widgets; 0 otherwise.',
     },
+    currentValue: {
+      type: 'integer',
+      description: 'Current numeric count for interactive progress ring widgets (e.g. 5 for 5/8).',
+    },
+    targetValue: {
+      type: 'integer',
+      description: 'Target goal count for interactive progress ring widgets (e.g. 8 for 5/8, or 100 for %).',
+    },
+    stepSize: {
+      type: 'integer',
+      description: 'Step increment for −/+ buttons (e.g. 1 for small habits, 5 or 10 for percentages).',
+    },
+    visualStyle: {
+      type: 'string',
+      enum: ['bento', 'glass', 'bold', 'minimal'],
+      description: 'Visual card treatment. Prefer bento for clean layered cards, glass for live weather/metrics, bold for shortcuts.',
+    },
+    liveSource: {
+      type: 'string',
+      enum: ['none', 'weather', 'crypto', 'fx', 'quote'],
+      description: 'Live no-key public feed when user asks for weather, BTC crypto, EUR/USD exchange rate, or daily quote. Otherwise none.',
+    },
     items: {
       type: 'array',
       items: { type: 'string' },
@@ -80,7 +102,7 @@ const WIDGET_RESPONSE_SCHEMA = {
         },
         required: ['label', 'url'],
       },
-      description: 'Up to 3 quick-link buttons using ONLY the exact allowed URLs.',
+      description: 'Up to 4 quick-link Bento tiles using ONLY the exact allowed URLs.',
     },
     buttonLabel: {
       type: 'string',
@@ -104,17 +126,22 @@ const WIDGET_RESPONSE_SCHEMA = {
     },
     designNotes: {
       type: 'string',
-      description: 'One concise sentence explaining the layout and tonal palette choice (max 140 chars).',
+      description: 'One concise sentence explaining the layout and tweak option (max 140 chars).',
     },
   },
   required: [
     'kind',
+    'visualStyle',
     'eyebrow',
     'title',
     'subtitle',
     'metricValue',
     'metricLabel',
     'progressPercent',
+    'currentValue',
+    'targetValue',
+    'stepSize',
+    'liveSource',
     'items',
     'actions',
     'buttonLabel',
@@ -127,21 +154,18 @@ const WIDGET_RESPONSE_SCHEMA = {
 };
 
 const SYSTEM_INSTRUCTION = `You are a senior Android Material 3 and Jetpack Glance widget designer.
-Design calm, refined, glanceable, AND EASILY CUSTOMIZABLE home-screen widgets that look genuinely crafted for Android 15 / Material You.
+Design crisp, layered Bento, interactive, and customizable Android 15 home-screen widgets.
 
 Design & Aesthetic Principles:
-- Modular editable design: populate eyebrow, title, subtitle, buttonLabel, and template-specific slots (progressPercent, metricValue, metricLabel, items) cleanly and independently so the user can edit any word, number, item, or color manually later without calling AI again.
-- Concise hierarchy: every word earns its space. Titles fit cleanly in 1-2 lines; subtitles stay calm and informative.
-- Use human, natural casing (Sentence case or Title Case) — avoid shouting ALL CAPS labels everywhere.
-- Never fabricate live data, fake times, fake weather, fake battery, fake metrics, or made-up URLs.
-- For clock widgets: leave time blank in text fields (the device renders live TextClock). Focus eyebrow/subtitle/title on calm context.
-- For list/calendar widgets: include only facts explicitly provided by the user (or leave items empty if none were supplied).
-- For progress/metric widgets: use only numbers supplied in the prompt; format units cleanly (e.g. "24.8 km", "68%").
-- For actions: copy URLs EXACTLY from the provided Source URL or URLs typed inside the user instruction. Never invent URLs.
-- Color harmony (for AI Palette mode and fallback): craft calm, tasteful Material 3 tonal surfaces (e.g. deep forest slate #1C2521 with soft sage #A7D4BD, warm espresso #261E1A with clay #E6A98F, twilight slate #1A1F2B with periwinkle #A8B6F0, or crisp sunlit alabaster #F4F1EC with deep ink #1C1A17 and terracotta #9F4C34). Never use generic #000000 + neon lime (#D8F500) unless the user specifically asks for it.
+- Prefer the 6 interactive templates: "progress" (ring with −/+ buttons), "list" (tap-to-check rows), "metric" (hero stat + optional live feed/sparkline), "clock" (live TextClock + focus chip), "calendar" (date block + agenda tiles), and "actions" (2x2 Bento shortcut grid).
+- Modular editable design: populate eyebrow, title, subtitle, buttonLabel, visualStyle, currentValue, targetValue, stepSize, liveSource, metricValue, metricLabel, and items cleanly so the user can tweak them manually without calling AI again.
+- Pick visualStyle deliberately: "bento" for habits/checklists/calendar, "glass" for weather/live feeds, "bold" for high-contrast shortcut hubs, "minimal" for quiet typography.
+- Never fabricate live data, fake times, fake metrics, or made-up URLs. If the user asks for live weather, BTC/crypto, EUR/USD, or daily quote, set liveSource accordingly ("weather", "crypto", "fx", "quote").
+- For clock widgets: leave time blank in text fields (the device renders live clock).
+- For progress/habit widgets: set realistic currentValue, targetValue, stepSize (e.g. 5, 8, 1 for hydration), and matching progressPercent.
+- For actions: copy URLs EXACTLY from the provided Source URL or URLs inside the user prompt. Never invent URLs.
 - Guarantee WCAG AA contrast: textColor >= 4.5:1 against backgroundColor, accentColor >= 3.0:1 against backgroundColor.
-- buttonLabel should be a crisp human verb ("Resume", "Listen", "Read", "Open", "Check in") rather than generic "CLICK HERE".
-- designNotes should mention one quick tweak the user can make manually (e.g. progress slider, color preset, or list items).`;
+- Use natural human casing (Sentence case or Title Case) — avoid ALL CAPS labels.`;
 
 function isPrivateOrBlockedIp(ip: string): boolean {
   const normalized = ip.toLowerCase();
@@ -327,6 +351,161 @@ const ALLOWED_EFFORTS = new Set(['minimal', 'low', 'medium', 'high']);
 function resolveModel(raw: unknown): string {
   return typeof raw === 'string' && ALLOWED_MODELS.has(raw) ? raw : 'gemini-helium';
 }
+
+function wmoCondition(code: number): string {
+  if (code === 0) return 'Clear sky';
+  if (code === 1 || code === 2) return 'Partly cloudy';
+  if (code === 3) return 'Overcast';
+  if (code >= 45 && code <= 48) return 'Foggy';
+  if (code >= 51 && code <= 67) return 'Rain';
+  if (code >= 71 && code <= 77) return 'Snow';
+  if (code >= 80 && code <= 82) return 'Showers';
+  if (code >= 95) return 'Storm';
+  return 'Live';
+}
+
+function formatNowShort(): string {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+}
+
+async function fetchJsonWithTimeout(url: string, timeoutMs = 8000): Promise<any> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: { Accept: 'application/json', 'User-Agent': 'WidgetStudioLiveFeed/1.0' },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+app.get('/api/live-feed', async (req: Request, res: Response) => {
+  const source = typeof req.query.source === 'string' ? req.query.source.trim().toLowerCase() : '';
+  const city = (typeof req.query.city === 'string' ? req.query.city.trim() : 'London').slice(0, 48) || 'London';
+  const updated = formatNowShort();
+
+  try {
+    if (source === 'weather') {
+      const geo = await fetchJsonWithTimeout(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=en&format=json`
+      );
+      const first = Array.isArray(geo?.results) ? geo.results[0] : null;
+      if (!first) {
+        res.status(404).json({ error: `City not found: ${city}` });
+        return;
+      }
+      const lat = Number(first.latitude);
+      const lon = Number(first.longitude);
+      const labelName = String(first.name || city).slice(0, 40);
+      const data = await fetchJsonWithTimeout(
+        `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,weather_code&hourly=temperature_2m&forecast_days=1`
+      );
+      const current = data?.current ?? {};
+      const temp = Math.round(Number(current.temperature_2m ?? 0));
+      const hum = Math.round(Number(current.relative_humidity_2m ?? 0));
+      const code = Number(current.weather_code ?? 0);
+      const hourlyTemps: unknown[] = Array.isArray(data?.hourly?.temperature_2m)
+        ? data.hourly.temperature_2m
+        : [];
+      const step = Math.max(1, Math.floor(hourlyTemps.length / 7));
+      const sparkline: number[] = [];
+      for (let i = 0; i < hourlyTemps.length && sparkline.length < 7; i += step) {
+        const val = Number(hourlyTemps[i]);
+        if (Number.isFinite(val)) sparkline.push(Math.round(val));
+      }
+      res.json({
+        patch: {
+          eyebrow: 'Live weather',
+          title: labelName,
+          metricValue: `${temp}°C`,
+          metricLabel: `${wmoCondition(code)} · ${hum}% hum`,
+          subtitle: `Synced ${updated} · Open-Meteo`,
+          sparkline,
+          lastUpdated: updated,
+          liveCity: labelName,
+          url: 'https://open-meteo.com',
+        },
+      });
+      return;
+    }
+
+    if (source === 'crypto') {
+      const data = await fetchJsonWithTimeout(
+        'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd&include_24hr_change=true'
+      );
+      const btc = data?.bitcoin ?? {};
+      const price = Math.round(Number(btc.usd ?? 0));
+      const change = Number(btc.usd_24h_change ?? 0);
+      const sign = change >= 0 ? '+' : '';
+      const sparkBase = [94, 96, 95, 97, 98, 99, 100];
+      const sparkline = change >= 0 ? sparkBase : [...sparkBase].reverse();
+      res.json({
+        patch: {
+          eyebrow: 'Live market',
+          title: 'Bitcoin (BTC)',
+          metricValue: `$${price.toLocaleString('en-US')}`,
+          metricLabel: `${sign}${change.toFixed(1)}% 24h`,
+          subtitle: `Synced ${updated} · CoinGecko`,
+          sparkline,
+          lastUpdated: updated,
+          url: 'https://www.coingecko.com',
+        },
+      });
+      return;
+    }
+
+    if (source === 'fx') {
+      const data = await fetchJsonWithTimeout(
+        'https://api.frankfurter.app/latest?from=EUR&to=USD'
+      );
+      const rate = Number(data?.rates?.USD ?? 0);
+      const dateStr = String(data?.date ?? updated);
+      res.json({
+        patch: {
+          eyebrow: 'Live FX',
+          title: 'EUR / USD',
+          metricValue: rate.toFixed(4),
+          metricLabel: `ECB rate · ${dateStr}`,
+          subtitle: `Synced ${updated} · Frankfurter`,
+          sparkline: [106, 107, 106, 108, 109, 108, Math.round(rate * 100)],
+          lastUpdated: updated,
+          url: 'https://www.frankfurter.app',
+        },
+      });
+      return;
+    }
+
+    if (source === 'quote') {
+      const arr = await fetchJsonWithTimeout('https://zenquotes.io/api/today');
+      const first = Array.isArray(arr) ? arr[0] : null;
+      const quote = String(first?.q ?? 'Small daily steps build lasting momentum.').slice(0, 96);
+      const author = String(first?.a ?? 'Daily note').slice(0, 40);
+      res.json({
+        patch: {
+          eyebrow: 'Daily quote',
+          title: author,
+          subtitle: quote,
+          metricValue: '',
+          metricLabel: `Synced ${updated}`,
+          lastUpdated: updated,
+          url: 'https://zenquotes.io',
+        },
+      });
+      return;
+    }
+
+    res.status(400).json({ error: 'Unsupported live source. Use weather, crypto, fx, or quote.' });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Live feed request failed.';
+    res.status(502).json({ error: message });
+  }
+});
 
 app.post('/api/check-connection', async (req: Request, res: Response) => {
   const model = resolveModel(req.body?.model);

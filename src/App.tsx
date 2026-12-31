@@ -10,13 +10,13 @@ import {
   WALLPAPER_PRESETS,
   type WallpaperPreset,
 } from './utils/materialTheme';
-import { SEED_WIDGETS, type WidgetDesign } from './utils/widgetSchema';
+import { SEED_WIDGETS, sanitizeWidgetDesign, type WidgetDesign } from './utils/widgetSchema';
 import { downloadAndroidRepoZip } from './android/refactoredRepo';
 import { TopBar, type ActiveTab } from './components/TopBar';
 import { AndroidAppPreview } from './components/AndroidAppPreview';
 import { AndroidExportView } from './components/AndroidExportView';
 
-const STORAGE_KEY = 'widget_studio_m3_library_v1';
+const STORAGE_KEY = 'widget_studio_m3_library_v2';
 const THEME_KEY = 'widget_studio_m3_theme_v1';
 const FALLBACK_SAGE_SEED = '#3B6352';
 
@@ -25,7 +25,9 @@ function loadLibrary(): WidgetDesign[] {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return SEED_WIDGETS;
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed.map((item) => sanitizeWidgetDesign(item));
+    }
   } catch {
     // ignore storage errors
   }
@@ -118,7 +120,11 @@ export default function App() {
   };
 
   const handleUpdateDesign = (patch: Partial<WidgetDesign>) => {
-    setActiveDesign((prev) => ({ ...prev, ...patch, updatedAt: Date.now() }));
+    setActiveDesign((prev) => {
+      const next = { ...prev, ...patch, updatedAt: Date.now() };
+      setLibrary((lib) => lib.map((item) => (item.id === next.id ? next : item)));
+      return next;
+    });
   };
 
   const handleGenerated = (design: WidgetDesign) => {

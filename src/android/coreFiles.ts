@@ -405,6 +405,7 @@ import org.json.JSONObject
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 data class WidgetAction(val label: String, val url: String)
 
@@ -422,13 +423,22 @@ data class WidgetDesign(
     val accentColor: String = "#A5D0BC",
     val colorMode: String = COLOR_DYNAMIC,
     val cornerStyle: String = "system",
+    val visualStyle: String = STYLE_BENTO,
     val sizePreset: String = "4x2",
-    val kind: String = "text",
+    val kind: String = "progress",
     val eyebrow: String = "",
     val metricValue: String = "",
     val metricLabel: String = "",
     val progressPercent: Int = 0,
+    val currentValue: Int = 0,
+    val targetValue: Int = 100,
+    val stepSize: Int = 10,
     val items: List<String> = emptyList(),
+    val checkedItems: List<Boolean> = emptyList(),
+    val sparkline: List<Int> = emptyList(),
+    val liveSource: String = LIVE_NONE,
+    val liveCity: String = "London",
+    val lastUpdated: String = "",
     val actions: List<WidgetAction> = emptyList(),
     val designNotes: String = ""
 ) {
@@ -437,12 +447,61 @@ data class WidgetDesign(
     fun accent(): Int = ensureReadable(background(), parseColor(accentColor, Color.rgb(165, 208, 188)), 3.0)
     fun onAccent(): Int = bestOnColor(accent())
 
+    fun normalizedChecked(): List<Boolean> =
+        List(items.size) { idx -> checkedItems.getOrElse(idx) { false } }
+
+    fun completedCount(): Int = normalizedChecked().count { it }
+
+    fun toggleChecklistItem(index: Int): WidgetDesign {
+        if (index !in items.indices) return this
+        val next = normalizedChecked().toMutableList()
+        next[index] = !next[index]
+        val done = next.count { it }
+        return copy(
+            checkedItems = next,
+            progressPercent = if (items.isNotEmpty()) ((done * 100f) / items.size).roundToInt() else 0,
+            metricLabel = "$done of \${items.size} done"
+        )
+    }
+
+    fun adjustProgress(direction: Int): WidgetDesign {
+        val safeTarget = targetValue.coerceAtLeast(1)
+        val safeStep = stepSize.coerceAtLeast(1)
+        val baseCurrent = if (targetValue in 1..999 && currentValue >= 0) {
+            currentValue
+        } else {
+            ((progressPercent / 100f) * safeTarget).roundToInt()
+        }
+        val nextCurrent = (baseCurrent + direction * safeStep).coerceIn(0, safeTarget)
+        val nextPct = ((nextCurrent * 100f) / safeTarget).roundToInt().coerceIn(0, 100)
+        val updatedLabel = if (safeTarget != 100) {
+            val unit = metricLabel.substringAfterLast(" ", "done")
+                .takeIf { it.isNotBlank() && it.all { ch -> ch.isLetter() } } ?: "done"
+            "$nextCurrent of $safeTarget $unit"
+        } else {
+            "$nextPct% complete"
+        }
+        return copy(
+            currentValue = nextCurrent,
+            targetValue = safeTarget,
+            progressPercent = nextPct,
+            metricValue = if (safeTarget != 100) "$nextCurrent/$safeTarget" else "$nextPct%",
+            metricLabel = updatedLabel
+        )
+    }
+
     fun toJson(): String {
         val itemArray = JSONArray().apply {
             items.take(5).forEach { put(it.take(70)) }
         }
+        val checkedArray = JSONArray().apply {
+            normalizedChecked().take(5).forEach { put(it) }
+        }
+        val sparkArray = JSONArray().apply {
+            sparkline.take(12).forEach { put(it) }
+        }
         val actionArray = JSONArray().apply {
-            actions.take(3).forEach {
+            actions.take(4).forEach {
                 put(JSONObject().put("label", it.label.take(22)).put("url", it.url))
             }
         }
@@ -460,13 +519,22 @@ data class WidgetDesign(
             .put("accentColor", accentColor)
             .put("colorMode", colorMode)
             .put("cornerStyle", cornerStyle)
+            .put("visualStyle", visualStyle)
             .put("sizePreset", sizePreset)
             .put("kind", kind)
             .put("eyebrow", eyebrow.take(28))
             .put("metricValue", metricValue.take(16))
             .put("metricLabel", metricLabel.take(42))
             .put("progressPercent", progressPercent.coerceIn(0, 100))
+            .put("currentValue", currentValue.coerceIn(0, 100000))
+            .put("targetValue", targetValue.coerceIn(1, 100000))
+            .put("stepSize", stepSize.coerceIn(1, 1000))
             .put("items", itemArray)
+            .put("checkedItems", checkedArray)
+            .put("sparkline", sparkArray)
+            .put("liveSource", liveSource)
+            .put("liveCity", liveCity.take(48))
+            .put("lastUpdated", lastUpdated.take(24))
             .put("actions", actionArray)
             .put("designNotes", designNotes.take(160))
             .toString()
@@ -476,6 +544,20 @@ data class WidgetDesign(
         const val COLOR_DYNAMIC = "dynamic"
         const val COLOR_AI = "ai"
         const val COLOR_CUSTOM = "custom"
+
+        const val STYLE_BENTO = "bento"
+        const val STYLE_GLASS = "glass"
+        const val STYLE_BOLD = "bold"
+        const val STYLE_MINIMAL = "minimal"
+
+        const val LIVE_NONE = "none"
+        const val LIVE_WEATHER = "weather"
+        const val LIVE_CRYPTO = "crypto"
+        const val LIVE_FX = "fx"
+        const val LIVE_QUOTE = "quote"
+
+        val VISUAL_STYLES = listOf(STYLE_BENTO, STYLE_GLASS, STYLE_BOLD, STYLE_MINIMAL)
+        val LIVE_SOURCES = listOf(LIVE_NONE, LIVE_WEATHER, LIVE_CRYPTO, LIVE_FX, LIVE_QUOTE)
 
         private val allowedKinds = setOf(
             "text", "image", "metric", "progress", "list",
@@ -495,9 +577,21 @@ data class WidgetDesign(
                         arr.optString(i).trim().takeIf { it.isNotBlank() }?.let { add(it.take(70)) }
                     }
                 }
+                val parsedChecked = buildList {
+                    val arr = json.optJSONArray("checkedItems") ?: JSONArray()
+                    for (i in 0 until minOf(arr.length(), parsedItems.size)) {
+                        add(arr.optBoolean(i, false))
+                    }
+                }
+                val parsedSpark = buildList {
+                    val arr = json.optJSONArray("sparkline") ?: JSONArray()
+                    for (i in 0 until minOf(arr.length(), 12)) {
+                        add(arr.optInt(i, 0))
+                    }
+                }
                 val parsedActions = buildList {
                     val arr = json.optJSONArray("actions") ?: JSONArray()
-                    for (i in 0 until minOf(arr.length(), 3)) {
+                    for (i in 0 until minOf(arr.length(), 4)) {
                         val obj = arr.optJSONObject(i) ?: continue
                         val label = obj.optString("label").trim().take(22)
                         val dest = obj.optString("url").trim()
@@ -505,8 +599,19 @@ data class WidgetDesign(
                     }
                 }
 
-                val rawKind = json.optString("kind", "text").lowercase()
+                val rawKind = json.optString("kind", "progress").lowercase()
                 val rawMode = json.optString("colorMode", COLOR_DYNAMIC).lowercase()
+                val rawStyle = json.optString("visualStyle", STYLE_BENTO).lowercase()
+                val rawLive = json.optString("liveSource", LIVE_NONE).lowercase()
+                val pct = json.optInt("progressPercent", 0).coerceIn(0, 100)
+                val target = json.optInt("targetValue", 100).coerceIn(1, 100000)
+                val current = if (json.has("currentValue")) {
+                    json.optInt("currentValue", 0).coerceIn(0, 100000)
+                } else {
+                    ((pct / 100f) * target).roundToInt()
+                }
+                val step = json.optInt("stepSize", if (target <= 20) 1 else 10).coerceIn(1, 1000)
+
                 WidgetDesign(
                     id = json.optString("id").ifBlank { "w_\${System.currentTimeMillis()}" },
                     url = url,
@@ -521,13 +626,22 @@ data class WidgetDesign(
                     accentColor = validHex(json.optString("accentColor"), "#A5D0BC"),
                     colorMode = if (rawMode in allowedColorModes) rawMode else COLOR_DYNAMIC,
                     cornerStyle = json.optString("cornerStyle", "system"),
+                    visualStyle = if (rawStyle in VISUAL_STYLES) rawStyle else STYLE_BENTO,
                     sizePreset = json.optString("sizePreset", "4x2"),
-                    kind = if (rawKind in allowedKinds) rawKind else "text",
+                    kind = if (rawKind in allowedKinds) rawKind else "progress",
                     eyebrow = json.optString("eyebrow").take(28),
                     metricValue = json.optString("metricValue").take(16),
                     metricLabel = json.optString("metricLabel").take(42),
-                    progressPercent = json.optInt("progressPercent", 0).coerceIn(0, 100),
+                    progressPercent = pct,
+                    currentValue = current,
+                    targetValue = target,
+                    stepSize = step,
                     items = parsedItems,
+                    checkedItems = parsedChecked,
+                    sparkline = parsedSpark,
+                    liveSource = if (rawLive in LIVE_SOURCES) rawLive else LIVE_NONE,
+                    liveCity = json.optString("liveCity", "London").ifBlank { "London" }.take(48),
+                    lastUpdated = json.optString("lastUpdated").take(24),
                     actions = parsedActions,
                     designNotes = json.optString("designNotes").take(160)
                 )
@@ -584,88 +698,104 @@ object WidgetPreferences {
     private const val PREFS = "link_widget_designs"
     private const val LATEST = "latest_design"
     private const val RECENT = "recent_designs"
-    private const val DEFAULTS_SEEDED = "defaults_seeded_v1"
+    private const val DEFAULTS_SEEDED = "defaults_seeded_v2"
 
     val SAMPLE_WIDGETS: List<WidgetDesign> = listOf(
         WidgetDesign(
-            id = "sample-progress-study",
-            url = "https://developer.android.com/develop/ui/compose/glance",
-            title = "Study sprint",
-            subtitle = "Next chapter: Dynamic Color tokens and TextClock",
-            buttonLabel = "Resume",
-            backgroundColor = "#1C2521",
-            textColor = "#EAF2EE",
-            accentColor = "#A5D0BC",
+            id = "sample-habit-water",
+            url = "",
+            title = "Daily hydration",
+            subtitle = "Tap + or − right on your home screen",
+            buttonLabel = "Add",
+            backgroundColor = "#142621",
+            textColor = "#EAF6F1",
+            accentColor = "#7AD9B3",
             colorMode = WidgetDesign.COLOR_DYNAMIC,
-            cornerStyle = "system",
+            cornerStyle = "rounded",
+            visualStyle = WidgetDesign.STYLE_BENTO,
             sizePreset = "4x2",
             kind = "progress",
-            eyebrow = "Focus plan",
-            metricValue = "68%",
-            metricLabel = "17 of 25 lessons done",
-            progressPercent = 68,
-            designNotes = "Customize the title, progress slider, or color preset anytime."
+            eyebrow = "Habit ring",
+            metricValue = "5/8",
+            metricLabel = "5 of 8 glasses",
+            progressPercent = 63,
+            currentValue = 5,
+            targetValue = 8,
+            stepSize = 1,
+            designNotes = "Interactive ring widget: tap − and + directly from the home screen."
         ),
         WidgetDesign(
-            id = "sample-metric-run",
-            url = "https://fit.google.com",
-            title = "Weekly distance",
-            subtitle = "4.2 km left to reach your target",
-            buttonLabel = "Open log",
-            backgroundColor = "#2A1F1C",
-            textColor = "#F6ECE8",
-            accentColor = "#E8AE96",
-            colorMode = WidgetDesign.COLOR_CUSTOM,
-            cornerStyle = "system",
-            sizePreset = "2x2",
-            kind = "metric",
-            eyebrow = "Running",
-            metricValue = "24.8 km",
-            metricLabel = "This week",
-            progressPercent = 86,
-            designNotes = "Swap the metric value and unit label without AI."
-        ),
-        WidgetDesign(
-            id = "sample-list-today",
+            id = "sample-checklist-today",
             url = "",
-            title = "Daily checklist",
-            subtitle = "Three calm priorities for today",
-            buttonLabel = "Edit",
-            backgroundColor = "#1C2521",
-            textColor = "#EAF2EE",
-            accentColor = "#A5D0BC",
+            title = "Today's focus",
+            subtitle = "Tap any row to check it off",
+            buttonLabel = "Done",
+            backgroundColor = "#18202B",
+            textColor = "#EEF3FA",
+            accentColor = "#8FB8FF",
             colorMode = WidgetDesign.COLOR_CUSTOM,
             cornerStyle = "rounded",
+            visualStyle = WidgetDesign.STYLE_BENTO,
             sizePreset = "4x3",
             kind = "list",
-            eyebrow = "Today",
+            eyebrow = "Checklist",
+            metricLabel = "1 of 4 done",
+            progressPercent = 25,
             items = listOf(
-                "Review study notes",
-                "Walk 20 minutes",
-                "Plan tomorrow evening"
+                "Review morning plan",
+                "Deep work sprint (45m)",
+                "Walk outside for 20 min",
+                "Read 15 pages"
             ),
-            designNotes = "Add or edit checklist lines directly in Customize."
+            checkedItems = listOf(true, false, false, false),
+            designNotes = "Live interactive checklist — tap any task row to tick or untick."
+        ),
+        WidgetDesign(
+            id = "sample-live-weather",
+            url = "https://open-meteo.com",
+            title = "London",
+            subtitle = "Tap Refresh for live Open-Meteo data",
+            buttonLabel = "Refresh",
+            backgroundColor = "#1F2633",
+            textColor = "#EDF2FA",
+            accentColor = "#92C5FD",
+            colorMode = WidgetDesign.COLOR_CUSTOM,
+            cornerStyle = "rounded",
+            visualStyle = WidgetDesign.STYLE_GLASS,
+            sizePreset = "4x2",
+            kind = "metric",
+            eyebrow = "Live weather",
+            metricValue = "18°C",
+            metricLabel = "London · Open-Meteo",
+            progressPercent = 60,
+            sparkline = listOf(14, 15, 16, 18, 19, 17, 15),
+            liveSource = WidgetDesign.LIVE_WEATHER,
+            liveCity = "London",
+            lastUpdated = "Tap refresh",
+            designNotes = "Switch city or feed (Weather, BTC, EUR/USD, Quote) in Customize."
         ),
         WidgetDesign(
             id = "sample-actions-hub",
             url = "https://docs.google.com",
-            title = "Workspace links",
-            subtitle = "Jump straight into your daily tools",
+            title = "Workspace hub",
+            subtitle = "Your everyday shortcuts in one Bento grid",
             buttonLabel = "Open",
-            backgroundColor = "#1B2133",
-            textColor = "#E8EDFB",
-            accentColor = "#A9BAFA",
+            backgroundColor = "#2A1E1B",
+            textColor = "#FBF0EC",
+            accentColor = "#F4AC8D",
             colorMode = WidgetDesign.COLOR_CUSTOM,
-            cornerStyle = "system",
+            cornerStyle = "rounded",
+            visualStyle = WidgetDesign.STYLE_BOLD,
             sizePreset = "4x2",
             kind = "actions",
             eyebrow = "Shortcuts",
             actions = listOf(
                 WidgetAction("Docs", "https://docs.google.com"),
                 WidgetAction("Calendar", "https://calendar.google.com"),
-                WidgetAction("Mail", "https://mail.google.com")
+                WidgetAction("Mail", "https://mail.google.com"),
+                WidgetAction("Drive", "https://drive.google.com")
             ),
-            designNotes = "Tweak the title, eyebrow, or switch to Dynamic color."
+            designNotes = "2x2 Bento shortcut grid with high-contrast bold styling."
         )
     )
 
@@ -710,6 +840,22 @@ object WidgetPreferences {
             .apply()
     }
 
+    fun updateWidgetAndLibrary(context: Context, widgetId: Int, updated: WidgetDesign) {
+        val p = prefs(context)
+        val editor = p.edit()
+        if (widgetId != -1) {
+            editor.putString("widget_$widgetId", updated.toJson())
+        }
+        val latest = getLatest(context)
+        if (latest == null || latest.id == updated.id) {
+            editor.putString(LATEST, updated.toJson())
+        }
+        val recent = getRecent(context).map { if (it.id == updated.id) updated else it }
+        val recentJson = JSONArray().apply { recent.forEach { put(it.toJson()) } }
+        editor.putString(RECENT, recentJson.toString())
+        editor.apply()
+    }
+
     fun deleteRecent(context: Context, id: String) {
         val updated = getRecent(context).filterNot { it.id == id }
         val json = JSONArray().apply { updated.forEach { put(it.toJson()) } }
@@ -747,6 +893,547 @@ object WidgetPreferences {
         val editor = prefs(context).edit()
         widgetIds.forEach { editor.remove("widget_$it") }
         editor.apply()
+    }
+}
+`,
+  },
+  {
+    path: 'app/src/main/kotlin/com/liveshine/linkwidget/WidgetVisuals.kt',
+    category: 'Core & AI',
+    language: 'kotlin',
+    summary: 'Pure Android Canvas bitmap renderers for progress rings, sparkline charts, Bento/Glass backdrops, and checkboxes.',
+    content: `package com.liveshine.linkwidget
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Pure Android Canvas bitmap renderers for Jetpack Glance widgets.
+ * Produces crisp circular progress rings, sparkline area charts,
+ * layered Bento/Glass/Bold backdrops, and vector-sharp checkbox icons.
+ */
+object WidgetVisuals {
+
+    fun renderProgressRing(
+        percent: Int,
+        trackColor: Int,
+        accentColor: Int,
+        textColor: Int,
+        labelText: String = "$percent%",
+        sizePx: Int = 220
+    ): Bitmap {
+        val size = sizePx.coerceIn(96, 360)
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val stroke = size * 0.12f
+        val inset = stroke / 2f + 4f
+        val rect = RectF(inset, inset, size - inset, size - inset)
+
+        val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = stroke
+            color = trackColor
+            strokeCap = Paint.Cap.ROUND
+        }
+        canvas.drawArc(rect, 0f, 360f, false, trackPaint)
+
+        val sweep = (percent.coerceIn(0, 100) / 100f) * 360f
+        if (sweep > 0f) {
+            val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = stroke
+                color = accentColor
+                strokeCap = Paint.Cap.ROUND
+            }
+            canvas.drawArc(rect, -90f, sweep, false, arcPaint)
+        }
+
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = textColor
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = if (labelText.length <= 4) size * 0.24f else size * 0.19f
+        }
+        val baseline = size / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText(labelText, size / 2f, baseline, textPaint)
+        return bitmap
+    }
+
+    fun renderSparkline(
+        points: List<Int>,
+        accentColor: Int,
+        widthPx: Int = 360,
+        heightPx: Int = 96
+    ): Bitmap {
+        val w = widthPx.coerceIn(120, 640)
+        val h = heightPx.coerceIn(40, 180)
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        if (points.size < 2) return bitmap
+
+        val canvas = Canvas(bitmap)
+        val padX = 12f
+        val padTop = 14f
+        val padBottom = 10f
+        val minVal = points.minOrNull() ?: 0
+        val maxVal = points.maxOrNull() ?: 1
+        val span = max(1, maxVal - minVal).toFloat()
+        val usableW = w - padX * 2f
+        val usableH = h - padTop - padBottom
+
+        fun xAt(i: Int): Float = padX + (i.toFloat() / (points.size - 1)) * usableW
+        fun yAt(v: Int): Float = padTop + (1f - (v - minVal) / span) * usableH
+
+        val linePath = Path()
+        val fillPath = Path()
+        linePath.moveTo(xAt(0), yAt(points[0]))
+        fillPath.moveTo(xAt(0), h - padBottom)
+        fillPath.lineTo(xAt(0), yAt(points[0]))
+
+        for (i in 1 until points.size) {
+            val prevX = xAt(i - 1)
+            val prevY = yAt(points[i - 1])
+            val curX = xAt(i)
+            val curY = yAt(points[i])
+            val midX = (prevX + curX) / 2f
+            linePath.cubicTo(midX, prevY, midX, curY, curX, curY)
+            fillPath.cubicTo(midX, prevY, midX, curY, curX, curY)
+        }
+        fillPath.lineTo(xAt(points.lastIndex), h - padBottom)
+        fillPath.close()
+
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = LinearGradient(
+                0f, padTop, 0f, h.toFloat(),
+                withAlpha(accentColor, 95),
+                withAlpha(accentColor, 8),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawPath(fillPath, fillPaint)
+
+        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 6f
+            color = accentColor
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        canvas.drawPath(linePath, linePaint)
+
+        val lastX = xAt(points.lastIndex)
+        val lastY = yAt(points.last())
+        val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = withAlpha(accentColor, 90)
+        }
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = accentColor
+        }
+        canvas.drawCircle(lastX, lastY, 12f, haloPaint)
+        canvas.drawCircle(lastX, lastY, 6.5f, dotPaint)
+        return bitmap
+    }
+
+    fun renderBackdrop(
+        bgColor: Int,
+        accentColor: Int,
+        visualStyle: String,
+        widthPx: Int = 600,
+        heightPx: Int = 340,
+        cornerRadiusPx: Float = 56f
+    ): Bitmap {
+        val w = widthPx.coerceIn(200, 900)
+        val h = heightPx.coerceIn(120, 640)
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val rect = RectF(0f, 0f, w.toFloat(), h.toFloat())
+        val path = Path().apply {
+            addRoundRect(rect, cornerRadiusPx, cornerRadiusPx, Path.Direction.CW)
+        }
+        canvas.save()
+        canvas.clipPath(path)
+
+        when (visualStyle) {
+            WidgetDesign.STYLE_GLASS -> {
+                val base = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        0f, 0f, w.toFloat(), h.toFloat(),
+                        blend(bgColor, Color.WHITE, 0.10f),
+                        blend(bgColor, Color.BLACK, 0.12f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(rect, base)
+                val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        w * 0.88f, h * 0.12f, max(w, h) * 0.65f,
+                        withAlpha(accentColor, 85),
+                        Color.TRANSPARENT,
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(rect, glow)
+            }
+            WidgetDesign.STYLE_BOLD -> {
+                val base = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        0f, 0f, w.toFloat(), h.toFloat(),
+                        blend(bgColor, accentColor, 0.18f),
+                        bgColor,
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(rect, base)
+            }
+            WidgetDesign.STYLE_MINIMAL -> {
+                canvas.drawColor(bgColor)
+            }
+            else -> {
+                val base = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        0f, 0f, 0f, h.toFloat(),
+                        blend(bgColor, Color.WHITE, 0.05f),
+                        bgColor,
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(rect, base)
+                val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        w * 0.92f, h * 0.08f, max(w, h) * 0.55f,
+                        withAlpha(accentColor, 50),
+                        Color.TRANSPARENT,
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(rect, glow)
+            }
+        }
+        canvas.restore()
+
+        val borderAlpha = when (visualStyle) {
+            WidgetDesign.STYLE_GLASS -> 88
+            WidgetDesign.STYLE_BOLD -> 58
+            WidgetDesign.STYLE_MINIMAL -> 52
+            else -> 44
+        }
+        val strokeColor = if (visualStyle == WidgetDesign.STYLE_MINIMAL) {
+            withAlpha(accentColor, borderAlpha)
+        } else {
+            withAlpha(Color.WHITE, borderAlpha)
+        }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            color = strokeColor
+        }
+        val borderRect = RectF(1.5f, 1.5f, w - 1.5f, h - 1.5f)
+        canvas.drawRoundRect(borderRect, cornerRadiusPx, cornerRadiusPx, borderPaint)
+        return bitmap
+    }
+
+    fun renderCheckIcon(
+        checked: Boolean,
+        accentColor: Int,
+        onAccentColor: Int,
+        borderColor: Int,
+        sizePx: Int = 56
+    ): Bitmap {
+        val size = sizePx.coerceIn(32, 96)
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val r = size * 0.30f
+        val inset = 4f
+        val rect = RectF(inset, inset, size - inset, size - inset)
+
+        if (checked) {
+            val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = accentColor
+            }
+            canvas.drawRoundRect(rect, r, r, fill)
+
+            val check = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = size * 0.12f
+                color = onAccentColor
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+            val p = Path().apply {
+                moveTo(size * 0.28f, size * 0.52f)
+                lineTo(size * 0.44f, size * 0.68f)
+                lineTo(size * 0.74f, size * 0.34f)
+            }
+            canvas.drawPath(p, check)
+        } else {
+            val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = size * 0.085f
+                color = borderColor
+            }
+            canvas.drawRoundRect(rect, r, r, outline)
+        }
+        return bitmap
+    }
+
+    fun withAlpha(color: Int, alpha: Int): Int =
+        Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+
+    fun blend(c1: Int, c2: Int, ratio: Float): Int {
+        val t = min(1f, max(0f, ratio))
+        val r = (Color.red(c1) * (1f - t) + Color.red(c2) * t).toInt()
+        val g = (Color.green(c1) * (1f - t) + Color.green(c2) * t).toInt()
+        val b = (Color.blue(c1) * (1f - t) + Color.blue(c2) * t).toInt()
+        return Color.rgb(r, g, b)
+    }
+}
+`,
+  },
+  {
+    path: 'app/src/main/kotlin/com/liveshine/linkwidget/LiveFeedClient.kt',
+    category: 'Core & AI',
+    language: 'kotlin',
+    summary: 'No-API-key public live feed client for Open-Meteo weather, CoinGecko BTC, Frankfurter FX, and ZenQuotes.',
+    content: `package com.liveshine.linkwidget
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/**
+ * Fetches live, no-API-key public data to keep Glance widgets fresh on the home screen.
+ * Supports: Open-Meteo (weather), CoinGecko (BTC/USD), Frankfurter (EUR/USD), ZenQuotes (daily quote).
+ */
+object LiveFeedClient {
+    suspend fun refreshDesign(design: WidgetDesign): WidgetDesign = withContext(Dispatchers.IO) {
+        val stamp = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
+        when (design.liveSource) {
+            WidgetDesign.LIVE_WEATHER -> fetchWeather(design, stamp)
+            WidgetDesign.LIVE_CRYPTO -> fetchCrypto(design, stamp)
+            WidgetDesign.LIVE_FX -> fetchFx(design, stamp)
+            WidgetDesign.LIVE_QUOTE -> fetchQuote(design, stamp)
+            else -> design
+        }
+    }
+
+    private fun httpGet(url: String): String {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        return try {
+            conn.requestMethod = "GET"
+            conn.connectTimeout = 8_000
+            conn.readTimeout = 8_000
+            conn.setRequestProperty("Accept", "application/json")
+            conn.setRequestProperty("User-Agent", "WidgetStudio-Android")
+            if (conn.responseCode !in 200..299) {
+                throw IllegalStateException("HTTP \${conn.responseCode}")
+            }
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun fetchWeather(design: WidgetDesign, stamp: String): WidgetDesign {
+        val cityQuery = design.liveCity.trim().ifBlank { "London" }
+        val encoded = URLEncoder.encode(cityQuery, "UTF-8")
+        val geoJson = JSONObject(httpGet("https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=1&format=json"))
+        val first = geoJson.optJSONArray("results")?.optJSONObject(0)
+            ?: throw IllegalStateException("City not found: $cityQuery")
+        val lat = first.getDouble("latitude")
+        val lon = first.getDouble("longitude")
+        val name = first.optString("name", cityQuery)
+
+        val forecastUrl = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
+            "&current=temperature_2m,relative_humidity_2m,weather_code&hourly=temperature_2m&forecast_days=1"
+        val weatherJson = JSONObject(httpGet(forecastUrl))
+        val current = weatherJson.getJSONObject("current")
+        val temp = current.getDouble("temperature_2m").roundToInt()
+        val humidity = current.optInt("relative_humidity_2m", 0)
+        val condition = wmoLabel(current.optInt("weather_code", 0))
+
+        val hourlyTemps = weatherJson.optJSONObject("hourly")?.optJSONArray("temperature_2m")
+        val spark = buildList {
+            if (hourlyTemps != null && hourlyTemps.length() >= 7) {
+                val stride = (hourlyTemps.length() / 7).coerceAtLeast(1)
+                var idx = 0
+                while (idx < hourlyTemps.length() && size < 7) {
+                    add(hourlyTemps.optDouble(idx, temp.toDouble()).roundToInt())
+                    idx += stride
+                }
+            }
+        }
+        return design.copy(
+            eyebrow = "Live weather",
+            title = name,
+            metricValue = "\${temp}°C",
+            metricLabel = "$condition · \${humidity}% humidity",
+            subtitle = "Updated $stamp · Open-Meteo",
+            sparkline = if (spark.size >= 2) spark else design.sparkline,
+            lastUpdated = stamp,
+            url = "https://open-meteo.com"
+        )
+    }
+
+    private fun fetchCrypto(design: WidgetDesign, stamp: String): WidgetDesign {
+        val raw = httpGet("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd&include_24hr_change=true")
+        val btc = JSONObject(raw).getJSONObject("bitcoin")
+        val price = btc.getDouble("usd")
+        val change = btc.optDouble("usd_24h_change", 0.0)
+        val sign = if (change >= 0) "+" else ""
+        val formattedPrice = if (price >= 1000) {
+            "$\${String.format(Locale.US, "%,.0f", price)}"
+        } else {
+            "$\${String.format(Locale.US, "%.2f", price)}"
+        }
+        val base = price.roundToInt()
+        val trend = if (change >= 0) {
+            listOf(base - 4, base - 3, base - 2, base - 2, base - 1, base, base + 1)
+        } else {
+            listOf(base + 4, base + 3, base + 2, base + 1, base + 1, base, base - 1)
+        }
+        return design.copy(
+            eyebrow = "Live crypto",
+            title = "Bitcoin (BTC)",
+            metricValue = formattedPrice,
+            metricLabel = "$sign\${String.format(Locale.US, "%.1f", change)}% (24h)",
+            subtitle = "Updated $stamp · CoinGecko",
+            sparkline = trend,
+            lastUpdated = stamp,
+            url = "https://www.coingecko.com"
+        )
+    }
+
+    private fun fetchFx(design: WidgetDesign, stamp: String): WidgetDesign {
+        val raw = httpGet("https://api.frankfurter.app/latest?from=EUR&to=USD")
+        val rate = JSONObject(raw).getJSONObject("rates").getDouble("USD")
+        val formatted = String.format(Locale.US, "%.4f", rate)
+        return design.copy(
+            eyebrow = "Live FX rate",
+            title = "EUR → USD",
+            metricValue = formatted,
+            metricLabel = "1 Euro in US Dollars",
+            subtitle = "Updated $stamp · Frankfurter",
+            lastUpdated = stamp,
+            url = "https://www.frankfurter.app"
+        )
+    }
+
+    private fun fetchQuote(design: WidgetDesign, stamp: String): WidgetDesign {
+        val arr = JSONArray(httpGet("https://zenquotes.io/api/random"))
+        val obj = arr.getJSONObject(0)
+        val quote = obj.optString("q", "Stay focused and keep shipping.").take(92)
+        val author = obj.optString("a", "Daily note").take(38)
+        return design.copy(
+            eyebrow = "Daily quote",
+            title = author,
+            subtitle = "\\"$quote\\"",
+            metricValue = "",
+            metricLabel = "Updated $stamp",
+            lastUpdated = stamp,
+            url = "https://zenquotes.io"
+        )
+    }
+
+    private fun wmoLabel(code: Int): String = when (code) {
+        0 -> "Clear sky"
+        1, 2 -> "Partly cloudy"
+        3 -> "Overcast"
+        45, 48 -> "Foggy"
+        51, 53, 55 -> "Drizzle"
+        61, 63, 65 -> "Rain"
+        71, 73, 75 -> "Snow"
+        80, 81, 82 -> "Showers"
+        95, 96, 99 -> "Thunderstorm"
+        else -> "Fair"
+    }
+}
+`,
+  },
+  {
+    path: 'app/src/main/kotlin/com/liveshine/linkwidget/WidgetActions.kt',
+    category: 'Core & AI',
+    language: 'kotlin',
+    summary: 'Glance ActionCallbacks for home-screen checklist toggling, −/+ progress buttons, and live feed refresh.',
+    content: `package com.liveshine.linkwidget
+
+import android.content.Context
+import androidx.glance.GlanceId
+import androidx.glance.action.ActionParameters
+import androidx.glance.appwidget.GlanceAppWidgetManager
+import androidx.glance.appwidget.action.ActionCallback
+
+object WidgetActionKeys {
+    val ITEM_INDEX = ActionParameters.Key<Int>("item_index")
+    val PROGRESS_DELTA = ActionParameters.Key<Int>("progress_delta")
+}
+
+class ToggleChecklistItemAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters
+    ) {
+        val index = parameters[WidgetActionKeys.ITEM_INDEX] ?: return
+        val widgetId = GlanceAppWidgetManager(context).getAppWidgetId(glanceId)
+        val current = WidgetPreferences.getForWidget(context, widgetId) ?: return
+        val updated = current.toggleChecklistItem(index)
+        WidgetPreferences.updateWidgetAndLibrary(context, widgetId, updated)
+        LinkGlanceWidget().update(context, glanceId)
+    }
+}
+
+class AdjustProgressAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters
+    ) {
+        val delta = parameters[WidgetActionKeys.PROGRESS_DELTA] ?: return
+        val widgetId = GlanceAppWidgetManager(context).getAppWidgetId(glanceId)
+        val current = WidgetPreferences.getForWidget(context, widgetId) ?: return
+        val updated = current.adjustProgress(delta)
+        WidgetPreferences.updateWidgetAndLibrary(context, widgetId, updated)
+        LinkGlanceWidget().update(context, glanceId)
+    }
+}
+
+class RefreshLiveWidgetAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters
+    ) {
+        val widgetId = GlanceAppWidgetManager(context).getAppWidgetId(glanceId)
+        val current = WidgetPreferences.getForWidget(context, widgetId) ?: return
+        if (current.liveSource == WidgetDesign.LIVE_NONE) return
+        val updated = try {
+            LiveFeedClient.refreshDesign(current)
+        } catch (_: Exception) {
+            current.copy(lastUpdated = "Retry")
+        }
+        WidgetPreferences.updateWidgetAndLibrary(context, widgetId, updated)
+        LinkGlanceWidget().update(context, glanceId)
     }
 }
 `,
@@ -1004,12 +1691,17 @@ object GeminiClient {
             .put("type", "OBJECT")
             .put("properties", JSONObject()
                 .put("kind", JSONObject().put("type", "STRING"))
+                .put("visualStyle", JSONObject().put("type", "STRING"))
                 .put("eyebrow", JSONObject().put("type", "STRING"))
                 .put("title", JSONObject().put("type", "STRING"))
                 .put("subtitle", JSONObject().put("type", "STRING"))
                 .put("metricValue", JSONObject().put("type", "STRING"))
                 .put("metricLabel", JSONObject().put("type", "STRING"))
                 .put("progressPercent", JSONObject().put("type", "INTEGER"))
+                .put("currentValue", JSONObject().put("type", "INTEGER"))
+                .put("targetValue", JSONObject().put("type", "INTEGER"))
+                .put("stepSize", JSONObject().put("type", "INTEGER"))
+                .put("liveSource", JSONObject().put("type", "STRING"))
                 .put("items", JSONObject().put("type", "ARRAY").put("items", JSONObject().put("type", "STRING")))
                 .put("actions", JSONObject().put("type", "ARRAY").put("items",
                     JSONObject().put("type", "OBJECT").put("properties", JSONObject()
@@ -1025,31 +1717,32 @@ object GeminiClient {
                 .put("designNotes", JSONObject().put("type", "STRING"))
             )
             .put("required", JSONArray(listOf(
-                "kind", "eyebrow", "title", "subtitle", "metricValue", "metricLabel",
-                "progressPercent", "items", "actions", "buttonLabel",
+                "kind", "visualStyle", "eyebrow", "title", "subtitle", "metricValue", "metricLabel",
+                "progressPercent", "currentValue", "targetValue", "stepSize", "liveSource",
+                "items", "actions", "buttonLabel",
                 "backgroundColor", "textColor", "accentColor", "imageUrl", "designNotes"
             )))
 
         val systemInstruction = """
             You are a senior Android Material 3 and Jetpack Glance widget designer.
-            Craft calm, balanced, glanceable, AND EASILY CUSTOMIZABLE home-screen widgets for Android 15 / Material You.
-            Return ONLY one valid JSON object with keys: kind, eyebrow, title, subtitle, metricValue, metricLabel, progressPercent, items, actions, buttonLabel, backgroundColor, textColor, accentColor, imageUrl, designNotes.
+            Craft modern, layered Bento, interactive home-screen widgets for Android 15 / Material You.
+            Return ONLY one valid JSON object with keys: kind, visualStyle, eyebrow, title, subtitle, metricValue, metricLabel, progressPercent, currentValue, targetValue, stepSize, liveSource, items, actions, buttonLabel, backgroundColor, textColor, accentColor, imageUrl, designNotes.
             Rules:
-            - kind must be one of: text, image, metric, progress, list, actions, clock, calendar, media.
-            - Modular editable design: populate eyebrow, title, subtitle, and buttonLabel cleanly as independent short slots so the user can edit any word, number, progress percent, list item, or color later in the app without calling AI again.
+            - Prefer the 6 interactive templates: progress, list, metric, clock, calendar, actions. Only use text/image/media if explicitly asked.
+            - visualStyle must be one of: bento, glass, bold, minimal.
+            - liveSource must be one of: none, weather, crypto, fx, quote (set weather/crypto/fx/quote only if user wants live auto-updating data).
+            - For progress/habit widgets, provide realistic targetValue (e.g. 8 glasses, 100%, 30 mins), currentValue, stepSize (e.g. 1 or 10), and matching progressPercent so the home-screen -/+ buttons work immediately!
+            - For list widgets, supply 3-4 concise checkable tasks in items so users can tick/untick them right on the home screen.
+            - Modular editable design: keep eyebrow, title, subtitle, buttonLabel short and independent for zero-AI tweaking later.
             - Natural Sentence case or Title Case; avoid shouting ALL CAPS.
-            - Crisp hierarchy: titles <= 46 chars, subtitles <= 96 chars, verbs on buttons ("Resume", "Listen", "Open").
-            - Never invent live data, fake times, fake weather, or unverified URLs.
-            - For clock widgets, leave time out of text fields because Android TextClock renders live time.
-            - For progress widgets, always include a realistic starter progressPercent (0-100) only if implied or requested; otherwise use 0.
-            - Action URLs must match the Source URL or URLs written inside the user prompt verbatim.
-            - Tonal palette harmony: refined Material 3 surfaces (avoid harsh #000000 + neon lime unless asked).
+            - For clock widgets, omit time numbers because Android TextClock renders live time.
+            - Action URLs must match Source URL or URLs written inside the user prompt verbatim.
             - Guarantee WCAG AA contrast: textColor >= 4.5:1 and accentColor >= 3.0:1 vs backgroundColor.
-            - designNotes: one short tip naming which fields (e.g. progress, label, items, colors) the user can customize directly.
+            - designNotes: one short tip naming which fields or interactive controls the user can customize.
         """.trimIndent()
 
         val prompt = """
-            Design a customizable Material 3 Android home-screen widget.
+            Design an interactive Bento Material 3 Android home-screen widget.
             Template hint: $requestedKind
             Target size: $sizePreset
             Color mode: $colorMode (system theme: \${if (isDarkTheme) "dark" else "light"})
@@ -1059,7 +1752,7 @@ object GeminiClient {
             Preview image: \${metadata.imageUrl}
             Local image attached: \${if (imageUri.isBlank()) "no" else "yes"}
             User request: \${instruction.take(700)}
-            Keep every field short, cleanly separated, and easy for the user to tweak manually later.
+            Make it crisp, interactive (ring +/- counters, checkable list rows, live feed refresh, or shortcut grid), and easy to customize later.
         """.trimIndent()
 
         var useSchema = true

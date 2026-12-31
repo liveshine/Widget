@@ -24,6 +24,10 @@ export type ColorMode = 'dynamic' | 'ai' | 'custom';
 
 export type CornerStyle = 'system' | 'rounded' | 'compact';
 
+export type VisualStyle = 'bento' | 'glass' | 'bold' | 'minimal';
+
+export type LiveSource = 'none' | 'weather' | 'crypto' | 'fx' | 'quote';
+
 export interface WidgetAction {
   label: string;
   url: string;
@@ -41,13 +45,22 @@ export interface WidgetDesign {
   accentColor: string;
   colorMode: ColorMode;
   cornerStyle: CornerStyle;
+  visualStyle: VisualStyle;
   sizePreset: WidgetSize;
   kind: WidgetKind;
   eyebrow: string;
   metricValue: string;
   metricLabel: string;
   progressPercent: number;
+  currentValue: number;
+  targetValue: number;
+  stepSize: number;
   items: string[];
+  checkedItems: boolean[];
+  sparkline: number[];
+  liveSource: LiveSource;
+  liveCity: string;
+  lastUpdated: string;
   actions: WidgetAction[];
   designNotes?: string;
   updatedAt: number;
@@ -72,6 +85,21 @@ export const SUPPORTED_KINDS: WidgetKind[] = [
   'media',
 ];
 
+export const VISUAL_STYLES: { id: VisualStyle; label: string }[] = [
+  { id: 'bento', label: 'Bento' },
+  { id: 'glass', label: 'Glass' },
+  { id: 'bold', label: 'Bold' },
+  { id: 'minimal', label: 'Minimal' },
+];
+
+export const LIVE_SOURCES: { id: LiveSource; label: string }[] = [
+  { id: 'none', label: 'Manual' },
+  { id: 'weather', label: 'Weather' },
+  { id: 'crypto', label: 'BTC' },
+  { id: 'fx', label: 'EUR/USD' },
+  { id: 'quote', label: 'Quote' },
+];
+
 export interface TemplateMeta {
   id: TemplateHint;
   label: string;
@@ -83,73 +111,52 @@ export interface TemplateMeta {
 export const TEMPLATE_CATALOG: TemplateMeta[] = [
   {
     id: 'auto',
-    label: 'Auto choose',
+    label: 'Auto',
     defaultSize: '4x2',
-    samplePrompt: 'A calm morning study card showing 68% exam syllabus complete, next focus: Linear Algebra, tap to open my notes.',
-    summary: 'Let Gemini select the best Material 3 layout.',
+    samplePrompt: 'A Bento hydration habit ring widget targeting 8 glasses a day, starting at 5 glasses with +1/−1 step buttons.',
+    summary: 'Let Gemini pick the best interactive layout.',
   },
   {
     id: 'progress',
     label: 'Progress',
     defaultSize: '4x2',
-    samplePrompt: 'CSIR-NET study tracker at 68% complete, focus chapter Real Analysis, button "Resume".',
-    summary: 'Goal percentage with tonal progress bar.',
+    samplePrompt: 'Daily hydration ring tracker: 5 of 8 glasses complete, step size 1, calm Bento emerald styling.',
+    summary: 'Circular ring with live − / + tap buttons.',
+  },
+  {
+    id: 'list',
+    label: 'Checklist',
+    defaultSize: '4x3',
+    samplePrompt: 'Interactive daily focus checklist: Review morning plan, Deep work sprint (45m), Walk outside for 20 min, Read 15 pages.',
+    summary: 'Tap any row to tick or untick.',
   },
   {
     id: 'metric',
-    label: 'Metric',
-    defaultSize: '2x2',
-    samplePrompt: 'Weekly running distance stat: 24.8 km, label "This week", subtitle "4.2 km left to hit your goal".',
-    summary: 'One expressive figure with crisp label.',
+    label: 'Live metric',
+    defaultSize: '4x2',
+    samplePrompt: 'Live weather Bento glass widget for Tokyo with crisp temperature, sparkline trend, and refresh button.',
+    summary: 'Hero stat, sparkline chart, optional live feed.',
   },
   {
     id: 'clock',
     label: 'Clock',
     defaultSize: '4x2',
-    samplePrompt: 'Minimal Material You digital clock with subtitle "Deep work window" and calm typography.',
-    summary: 'Live TextClock synced with device time.',
+    samplePrompt: 'Calm Bento digital clock with focus chip "Deep work window" and clean rounded layout.',
+    summary: 'Live clock with tonal focus tile.',
   },
   {
     id: 'calendar',
     label: 'Calendar',
-    defaultSize: '2x2',
-    samplePrompt: 'Today agenda widget with: 10:00 Design critique, 14:30 Lab meeting, 18:00 Run by the river.',
-    summary: 'Current date plus concise agenda items.',
-  },
-  {
-    id: 'list',
-    label: 'List',
-    defaultSize: '4x3',
-    samplePrompt: 'Compact daily checklist: Review pull requests, Draft release notes, Send invoices, Water plants.',
-    summary: 'Up to five scannable items.',
+    defaultSize: '4x2',
+    samplePrompt: 'Today agenda Bento card: 10:00 Design critique, 14:30 Lab meeting, 18:00 Run by the river.',
+    summary: 'Accent date block with nested agenda rows.',
   },
   {
     id: 'actions',
     label: 'Shortcuts',
     defaultSize: '4x2',
-    samplePrompt: 'Quick launch bar for my workspace with buttons Docs (https://docs.google.com), Calendar (https://calendar.google.com), and Mail (https://mail.google.com).',
-    summary: 'Up to three direct pill shortcuts.',
-  },
-  {
-    id: 'media',
-    label: 'Media card',
-    defaultSize: '4x2',
-    samplePrompt: 'Podcast/album shortcut card for "Glass Horizon" by Coastal Drift, subtitle "Ambient morning playlist", button "Listen".',
-    summary: 'Artwork-led shortcut card with rounded crop.',
-  },
-  {
-    id: 'image',
-    label: 'Photo card',
-    defaultSize: '2x2',
-    samplePrompt: 'Quiet photo card titled "Coastline notes" with caption "Morning walk across the dunes".',
-    summary: 'Edge-to-edge rounded artwork with scrim.',
-  },
-  {
-    id: 'text',
-    label: 'Quick note',
-    defaultSize: '2x1',
-    samplePrompt: 'Pinned reminder note: "Ship clean small steps every afternoon" with button "Open".',
-    summary: 'Focused headline and one clean action.',
+    samplePrompt: 'Workspace Bento 2x2 shortcut grid: Docs (https://docs.google.com), Calendar (https://calendar.google.com), Mail (https://mail.google.com), Drive (https://drive.google.com).',
+    summary: '2x2 Bento quick-launch grid.',
   },
 ];
 
@@ -157,98 +164,199 @@ export const DEFAULT_MEDIA_COVER = '/src/assets/images/media_ambient_cover_17986
 
 export const SEED_WIDGETS: WidgetDesign[] = [
   {
-    id: 'seed-progress-study',
-    url: 'https://developer.android.com/develop/ui/compose/glance',
-    title: 'Glance Material 3',
-    subtitle: 'Next module: Dynamic Color tokens and TextClock',
-    buttonLabel: 'Resume',
+    id: 'sample-habit-water',
+    url: '',
+    title: 'Daily hydration',
+    subtitle: 'Tap + or − right on your home screen',
+    buttonLabel: 'Add',
     imageUrl: '',
-    backgroundColor: '#1E2A25',
-    textColor: '#EAF2EE',
-    accentColor: '#9ED2B8',
+    backgroundColor: '#142621',
+    textColor: '#EAF6F1',
+    accentColor: '#7AD9B3',
     colorMode: 'dynamic',
-    cornerStyle: 'system',
+    cornerStyle: 'rounded',
+    visualStyle: 'bento',
     sizePreset: '4x2',
     kind: 'progress',
-    eyebrow: 'Build plan',
-    metricValue: '68%',
-    metricLabel: '17 of 25 screens migrated',
-    progressPercent: 68,
+    eyebrow: 'Habit ring',
+    metricValue: '5/8',
+    metricLabel: '5 of 8 glasses',
+    progressPercent: 63,
+    currentValue: 5,
+    targetValue: 8,
+    stepSize: 1,
     items: [],
+    checkedItems: [],
+    sparkline: [],
+    liveSource: 'none',
+    liveCity: 'London',
+    lastUpdated: '',
     actions: [],
-    designNotes: 'Uses Material 3 primaryContainer track and expressive tabular percentage.',
+    designNotes: 'Interactive ring widget: tap − and + directly from the home screen.',
+    updatedAt: 1798710000000,
+  },
+  {
+    id: 'sample-checklist-today',
+    url: '',
+    title: "Today's focus",
+    subtitle: 'Tap any row to check it off',
+    buttonLabel: 'Done',
+    imageUrl: '',
+    backgroundColor: '#18202B',
+    textColor: '#EEF3FA',
+    accentColor: '#8FB8FF',
+    colorMode: 'custom',
+    cornerStyle: 'rounded',
+    visualStyle: 'bento',
+    sizePreset: '4x3',
+    kind: 'list',
+    eyebrow: 'Checklist',
+    metricValue: '',
+    metricLabel: '1 of 4 done',
+    progressPercent: 25,
+    currentValue: 1,
+    targetValue: 4,
+    stepSize: 1,
+    items: [
+      'Review morning plan',
+      'Deep work sprint (45m)',
+      'Walk outside for 20 min',
+      'Read 15 pages',
+    ],
+    checkedItems: [true, false, false, false],
+    sparkline: [],
+    liveSource: 'none',
+    liveCity: 'London',
+    lastUpdated: '',
+    actions: [],
+    designNotes: 'Live interactive checklist — tap any task row to tick or untick.',
+    updatedAt: 1798700000000,
+  },
+  {
+    id: 'sample-live-weather',
+    url: 'https://open-meteo.com',
+    title: 'London',
+    subtitle: 'Tap Refresh for live Open-Meteo data',
+    buttonLabel: 'Refresh',
+    imageUrl: '',
+    backgroundColor: '#1F2633',
+    textColor: '#EDF2FA',
+    accentColor: '#92C5FD',
+    colorMode: 'custom',
+    cornerStyle: 'rounded',
+    visualStyle: 'glass',
+    sizePreset: '4x2',
+    kind: 'metric',
+    eyebrow: 'Live weather',
+    metricValue: '18°C',
+    metricLabel: 'London · Open-Meteo',
+    progressPercent: 60,
+    currentValue: 18,
+    targetValue: 30,
+    stepSize: 1,
+    items: [],
+    checkedItems: [],
+    sparkline: [14, 15, 16, 18, 19, 17, 15],
+    liveSource: 'weather',
+    liveCity: 'London',
+    lastUpdated: 'Tap refresh',
+    actions: [],
+    designNotes: 'Switch city or feed (Weather, BTC, EUR/USD, Quote) in Customize.',
     updatedAt: 1798690000000,
   },
   {
-    id: 'seed-media-coast',
-    url: 'https://music.youtube.com',
-    title: 'Glass Horizon',
-    subtitle: 'Coastal Drift · Morning ambient mix',
-    buttonLabel: 'Listen',
-    imageUrl: DEFAULT_MEDIA_COVER,
-    backgroundColor: '#1B2528',
-    textColor: '#EEF3F4',
-    accentColor: '#8FBAC4',
-    colorMode: 'dynamic',
-    cornerStyle: 'system',
+    id: 'sample-actions-hub',
+    url: 'https://docs.google.com',
+    title: 'Workspace hub',
+    subtitle: 'Your everyday shortcuts in one Bento grid',
+    buttonLabel: 'Open',
+    imageUrl: '',
+    backgroundColor: '#2A1E1B',
+    textColor: '#FBF0EC',
+    accentColor: '#F4AC8D',
+    colorMode: 'custom',
+    cornerStyle: 'rounded',
+    visualStyle: 'bold',
     sizePreset: '4x2',
-    kind: 'media',
-    eyebrow: 'Featured audio',
+    kind: 'actions',
+    eyebrow: 'Shortcuts',
     metricValue: '',
     metricLabel: '',
     progressPercent: 0,
+    currentValue: 0,
+    targetValue: 100,
+    stepSize: 10,
     items: [],
-    actions: [],
-    designNotes: 'Artwork uses rounded 16dp center-crop framing paired with concise two-line hierarchy.',
+    checkedItems: [],
+    sparkline: [],
+    liveSource: 'none',
+    liveCity: 'London',
+    lastUpdated: '',
+    actions: [
+      { label: 'Docs', url: 'https://docs.google.com' },
+      { label: 'Calendar', url: 'https://calendar.google.com' },
+      { label: 'Mail', url: 'https://mail.google.com' },
+      { label: 'Drive', url: 'https://drive.google.com' },
+    ],
+    designNotes: '2x2 Bento shortcut grid with high-contrast bold styling.',
     updatedAt: 1798680000000,
   },
-  {
-    id: 'seed-metric-run',
-    url: 'https://fit.google.com',
-    title: 'Weekly distance',
-    subtitle: '4.2 km left to reach your target',
-    buttonLabel: 'Open log',
-    imageUrl: '',
-    backgroundColor: '#2B1F1B',
-    textColor: '#F5ECE8',
-    accentColor: '#E8A58C',
-    colorMode: 'ai',
-    cornerStyle: 'system',
-    sizePreset: '2x2',
-    kind: 'metric',
-    eyebrow: 'Running',
-    metricValue: '24.8 km',
-    metricLabel: 'This week',
-    progressPercent: 86,
-    items: [],
-    actions: [],
-    designNotes: 'Warm terracotta AI palette tuned for AA contrast with oversized Outfit numerals.',
-    updatedAt: 1798670000000,
-  },
-  {
-    id: 'seed-clock-focus',
-    url: '',
-    title: 'Quiet focus',
-    subtitle: 'Local device time · Updates every minute',
-    buttonLabel: 'Open studio',
-    imageUrl: '',
-    backgroundColor: '#181B24',
-    textColor: '#E8ECF6',
-    accentColor: '#A6B5F2',
-    colorMode: 'dynamic',
-    cornerStyle: 'system',
-    sizePreset: '4x2',
-    kind: 'clock',
-    eyebrow: 'Now',
-    metricValue: '',
-    metricLabel: '',
-    progressPercent: 0,
-    items: [],
-    actions: [],
-    designNotes: 'Backed by Android TextClock via AndroidRemoteViews so time stays exact.',
-    updatedAt: 1798660000000,
-  },
 ];
+
+export function normalizedChecked(design: Pick<WidgetDesign, 'items' | 'checkedItems'>): boolean[] {
+  const checked = Array.isArray(design.checkedItems) ? design.checkedItems : [];
+  return design.items.map((_, idx) => Boolean(checked[idx]));
+}
+
+export function completedCount(design: Pick<WidgetDesign, 'items' | 'checkedItems'>): number {
+  return normalizedChecked(design).filter(Boolean).length;
+}
+
+export function toggleChecklistItem(design: WidgetDesign, index: number): WidgetDesign {
+  if (index < 0 || index >= design.items.length) return design;
+  const next = normalizedChecked(design);
+  next[index] = !next[index];
+  const done = next.filter(Boolean).length;
+  const total = design.items.length;
+  return {
+    ...design,
+    checkedItems: next,
+    progressPercent: total > 0 ? Math.round((done * 100) / total) : 0,
+    metricLabel: `${done} of ${total} done`,
+    updatedAt: Date.now(),
+  };
+}
+
+export function adjustProgress(design: WidgetDesign, direction: number): WidgetDesign {
+  const safeTarget = Math.max(1, Math.round(design.targetValue || 100));
+  const safeStep = Math.max(1, Math.round(design.stepSize || (safeTarget <= 20 ? 1 : 10)));
+  const baseCurrent =
+    safeTarget >= 1 && safeTarget <= 999 && typeof design.currentValue === 'number' && design.currentValue >= 0
+      ? Math.round(design.currentValue)
+      : Math.round(((design.progressPercent || 0) / 100) * safeTarget);
+  const nextCurrent = Math.max(0, Math.min(safeTarget, baseCurrent + direction * safeStep));
+  const nextPct = Math.max(0, Math.min(100, Math.round((nextCurrent * 100) / safeTarget)));
+
+  let updatedLabel: string;
+  if (safeTarget !== 100) {
+    const rawLast = (design.metricLabel || '').trim().split(/\s+/).pop() || '';
+    const unit = /^[A-Za-z]+$/.test(rawLast) ? rawLast : 'done';
+    updatedLabel = `${nextCurrent} of ${safeTarget} ${unit}`;
+  } else {
+    updatedLabel = `${nextPct}% complete`;
+  }
+
+  return {
+    ...design,
+    currentValue: nextCurrent,
+    targetValue: safeTarget,
+    stepSize: safeStep,
+    progressPercent: nextPct,
+    metricValue: safeTarget !== 100 ? `${nextCurrent}/${safeTarget}` : `${nextPct}%`,
+    metricLabel: updatedLabel,
+    updatedAt: Date.now(),
+  };
+}
 
 export function isSafeWebUrl(raw: string): boolean {
   const trimmed = raw.trim();
@@ -296,10 +404,10 @@ export function sanitizeWidgetDesign(
   const allowedUrls = extractAllowedUrls(safeUrl, options.instruction ?? '');
 
   const requested = options.requestedKind ?? 'auto';
-  const rawKind = typeof raw.kind === 'string' ? raw.kind.toLowerCase() : 'text';
+  const rawKind = typeof raw.kind === 'string' ? raw.kind.toLowerCase() : 'progress';
   const validRawKind = SUPPORTED_KINDS.includes(rawKind as WidgetKind)
     ? (rawKind as WidgetKind)
-    : 'text';
+    : 'progress';
   const kind: WidgetKind = requested === 'auto' ? validRawKind : requested;
 
   const sizePreset: WidgetSize =
@@ -316,12 +424,20 @@ export function sanitizeWidgetDesign(
 
   const cornerStyle: CornerStyle = ['system', 'rounded', 'compact'].includes(raw.cornerStyle ?? '')
     ? (raw.cornerStyle as CornerStyle)
-    : 'system';
+    : 'rounded';
 
-  const backgroundColor = normalizeHex(raw.backgroundColor ?? '#1C221F', '#1C221F');
+  const visualStyle: VisualStyle = ['bento', 'glass', 'bold', 'minimal'].includes(raw.visualStyle ?? '')
+    ? (raw.visualStyle as VisualStyle)
+    : 'bento';
+
+  const liveSource: LiveSource = ['none', 'weather', 'crypto', 'fx', 'quote'].includes(raw.liveSource ?? '')
+    ? (raw.liveSource as LiveSource)
+    : 'none';
+
+  const backgroundColor = normalizeHex(raw.backgroundColor ?? '#1C2521', '#1C2521');
   const textColor = ensureReadableText(
     backgroundColor,
-    normalizeHex(raw.textColor ?? '#E8EDE9', '#E8EDE9'),
+    normalizeHex(raw.textColor ?? '#EAF2EE', '#EAF2EE'),
     4.5
   );
   const accentColor = ensureReadableText(
@@ -337,6 +453,18 @@ export function sanitizeWidgetDesign(
         .slice(0, 5)
     : [];
 
+  const checkedItems = items.map((_, idx) =>
+    Array.isArray(raw.checkedItems) ? Boolean(raw.checkedItems[idx]) : false
+  );
+
+  const sparkline = Array.isArray(raw.sparkline)
+    ? raw.sparkline
+        .map((n) => Number(n))
+        .filter((n) => Number.isFinite(n))
+        .map((n) => Math.round(n))
+        .slice(0, 12)
+    : [];
+
   const actions = Array.isArray(raw.actions)
     ? raw.actions
         .map((a) => {
@@ -348,7 +476,7 @@ export function sanitizeWidgetDesign(
           return { label, url };
         })
         .filter((x): x is WidgetAction => x !== null)
-        .slice(0, 3)
+        .slice(0, 4)
     : [];
 
   const rawImage = typeof raw.imageUrl === 'string' ? raw.imageUrl.trim() : '';
@@ -362,6 +490,22 @@ export function sanitizeWidgetDesign(
     ? Math.max(0, Math.min(100, Math.round(progressRaw)))
     : 0;
 
+  const targetRaw = Number(raw.targetValue ?? 100);
+  const targetValue = Number.isFinite(targetRaw)
+    ? Math.max(1, Math.min(100000, Math.round(targetRaw)))
+    : 100;
+
+  const currentRaw =
+    raw.currentValue !== undefined ? Number(raw.currentValue) : (progressPercent / 100) * targetValue;
+  const currentValue = Number.isFinite(currentRaw)
+    ? Math.max(0, Math.min(100000, Math.round(currentRaw)))
+    : 0;
+
+  const stepRaw = Number(raw.stepSize ?? (targetValue <= 20 ? 1 : 10));
+  const stepSize = Number.isFinite(stepRaw)
+    ? Math.max(1, Math.min(1000, Math.round(stepRaw)))
+    : 10;
+
   return {
     id: options.id ?? raw.id ?? `w-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     url: safeUrl,
@@ -374,13 +518,22 @@ export function sanitizeWidgetDesign(
     accentColor,
     colorMode,
     cornerStyle,
+    visualStyle,
     sizePreset,
     kind,
     eyebrow: (raw.eyebrow ?? '').trim().slice(0, 28),
     metricValue: (raw.metricValue ?? '').trim().slice(0, 16),
     metricLabel: (raw.metricLabel ?? '').trim().slice(0, 42),
     progressPercent,
+    currentValue,
+    targetValue,
+    stepSize,
     items,
+    checkedItems,
+    sparkline,
+    liveSource,
+    liveCity: (raw.liveCity ?? 'London').trim().slice(0, 48) || 'London',
+    lastUpdated: (raw.lastUpdated ?? '').trim().slice(0, 24),
     actions,
     designNotes: typeof raw.designNotes === 'string' ? raw.designNotes.trim().slice(0, 160) : undefined,
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
