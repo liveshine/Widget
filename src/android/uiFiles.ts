@@ -1350,8 +1350,8 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          if ! gradle testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee gradle-test.log; then
-            grep -E '^(e:|FAILURE:|> |Caused by:|Execution failed|.*ERROR:|.*FAILED)' gradle-test.log | head -n 20 | while IFS= read -r line; do
+          if ! gradle testDebugUnitTest --no-daemon 2>&1 | tee gradle-test.log; then
+            grep -E '^(e: |Execution failed|Caused by:|FAILURE:|AAPT:|ERROR:)|FAILED$|^\\* What went wrong:' -A 2 gradle-test.log | grep -v '^--$' | grep -v '^> Task' | head -n 9 | while IFS= read -r line; do
               echo "::error::\${line}"
             done
             exit 1
