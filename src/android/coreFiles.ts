@@ -2234,7 +2234,7 @@ data class LatestBuildInfo(
 
 object AppUpdateChecker {
     private const val LATEST_API =
-        "https://api.github.com/repos/liveshine/Widgets/releases/latest"
+        "https://api.github.com/repos/liveshine/Widget/releases/latest"
 
     fun normalizeVersionName(raw: String): String {
         return raw.trim()

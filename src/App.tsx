@@ -199,7 +199,7 @@ export default function App() {
 
       <footer className="mt-8 border-t border-m3-outline-variant/50 py-5">
         <div className="mx-auto flex max-w-[1220px] flex-wrap items-center justify-between gap-2 px-4 text-xs text-m3-on-surface-variant sm:px-6">
-          <span>Widget Studio · Material 3 APK preview for liveshine/Widgets</span>
+          <span>Widget Studio · Material 3 APK preview for liveshine/Widget</span>
           <span>Keep signing/widget-studio-signing.p12.enc.b64 when pushing</span>
         </div>
       </footer>

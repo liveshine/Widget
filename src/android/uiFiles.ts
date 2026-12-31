@@ -3597,7 +3597,7 @@ private fun SettingsScreen(
                             )
                             Text(
                                 text = when {
-                                    info == null -> "Fetching from liveshine/Widgets…"
+                                    info == null -> "Fetching from liveshine/Widget…"
                                     latestError != null -> latestError
                                     info.isUpdateAvailable -> "Newer build available\${info.publishedDate?.let { " · $it" } ?: ""}"
                                     info.isSameName -> "Same build name installed — you are up to date."
@@ -4042,7 +4042,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -s signing/widget-studio-signing.p12.enc.b64 ]; then
-            echo "::error::Missing signing/widget-studio-signing.p12.enc.b64 — keep this file in liveshine/Widgets so updates use the same key."
+            echo "::error::Missing signing/widget-studio-signing.p12.enc.b64 — copy this file into liveshine/Widget so updates use the same key."
             exit 1
           fi
           base64 --decode signing/widget-studio-signing.p12.enc.b64 > "$RUNNER_TEMP/widget-studio-signing.p12.enc"

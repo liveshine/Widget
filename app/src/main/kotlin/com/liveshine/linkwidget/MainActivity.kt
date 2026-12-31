@@ -2576,7 +2576,7 @@ private fun SettingsScreen(
                             )
                             Text(
                                 text = when {
-                                    info == null -> "Fetching from liveshine/Widgets…"
+                                    info == null -> "Fetching from liveshine/Widget…"
                                     latestError != null -> latestError
                                     info.isUpdateAvailable -> "Newer build available${info.publishedDate?.let { " · $it" } ?: ""}"
                                     info.isSameName -> "Same build name installed — you are up to date."

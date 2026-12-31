@@ -482,7 +482,7 @@ export function AndroidAppPreview({
   const handleCheckLatestBuild = async () => {
     setCheckingLatest(true);
     try {
-      const resp = await fetch('https://api.github.com/repos/liveshine/Widgets/releases/latest', {
+      const resp = await fetch('https://api.github.com/repos/liveshine/Widget/releases/latest', {
         headers: { Accept: 'application/vnd.github+json' },
       });
       if (!resp.ok) {
@@ -2542,7 +2542,7 @@ export function AndroidAppPreview({
             </h1>
             <p className="max-w-[62ch] text-sm leading-relaxed text-m3-on-surface-variant">
               Test every screen of <span className="font-medium text-m3-on-surface">Widget Studio</span> right here before pushing to{' '}
-              <span className="font-mono text-xs text-m3-on-surface">liveshine/Widgets</span>. Your existing GitHub Release updater and signing setup stay intact.
+              <span className="font-mono text-xs text-m3-on-surface">liveshine/Widget</span>. Your existing GitHub Release updater and signing setup stay intact.
             </p>
           </div>
 

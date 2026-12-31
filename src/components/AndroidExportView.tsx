@@ -54,7 +54,7 @@ export function AndroidExportView({
             Refactored Android APK source
           </h1>
           <p className="mt-1.5 max-w-[66ch] text-sm leading-relaxed text-m3-on-surface-variant">
-            Complete drop-in Material 3 &amp; Dynamic Color upgrade for liveshine/Widgets. Keep your existing{' '}
+            Complete drop-in Material 3 &amp; Dynamic Color upgrade for liveshine/Widget. Keep your existing{' '}
             <code className="font-mono text-xs text-m3-on-surface">
               signing/widget-studio-signing.p12.enc.b64
             </code>{' '}

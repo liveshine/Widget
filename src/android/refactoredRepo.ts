@@ -11,7 +11,7 @@ export async function downloadAndroidRepoZip(): Promise<void> {
 
   const readme = `# Widget Studio — Material 3 & Dynamic Color
 
-Refactored drop-in upgrade for \`liveshine/Widgets\`.
+Refactored drop-in upgrade for \`liveshine/Widget\`.
 
 ## What changed
 - Migrated \`MainActivity\` and \`WidgetConfigureActivity\` to **Jetpack Compose Material 3** with Android 15 edge-to-edge \`Scaffold\`, \`NavigationBar\`, \`FilterChip\`, and \`SingleChoiceSegmentedButtonRow\`.
