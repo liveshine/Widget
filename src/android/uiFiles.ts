@@ -3882,6 +3882,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   build:
@@ -3901,40 +3902,84 @@ jobs:
           SHORT_SHA="$(echo "\${GITHUB_SHA}" | cut -c1-7)"
           BUILD_STAMP="$(date -u +%Y%m%d-%H%M)"
 
-          # Find the latest published vMAJOR.MINOR version and bump by 0.1 (starting at 0.4).
-          NEXT_STEP=4
+          # Compute next sequential vMAJOR.MINOR build name (v0.4, v0.5, ..., v0.9, v1.0, ...).
+          # Scans ALL three sources so it advances cleanly even when no GitHub Release exists:
+          #   1. All GitHub Releases (releases?per_page=100)
+          #   2. All Git Tags (remote + local)
+          #   3. All GitHub Actions Artifacts (debug APKs uploaded in earlier runs)
+          git fetch --tags --force --quiet 2>/dev/null || true
+          LOCAL_TAGS="$(git tag -l 'v*' 2>/dev/null || true)"
+
           AUTH_HEADER=()
           if [ -n "\${GITHUB_TOKEN:-}" ]; then
             AUTH_HEADER=(-H "Authorization: Bearer \${GITHUB_TOKEN}")
           fi
 
-          LATEST_JSON="$(curl -fsSL "\${AUTH_HEADER[@]}" -H "Accept: application/vnd.github+json" \\
-            "https://api.github.com/repos/\${GITHUB_REPOSITORY}/releases/latest" 2>/dev/null || true)"
+          RELEASES_JSON="$(curl -fsSL "\${AUTH_HEADER[@]}" -H "Accept: application/vnd.github+json" \\
+            "https://api.github.com/repos/\${GITHUB_REPOSITORY}/releases?per_page=100" 2>/dev/null || echo '[]')"
+          ARTIFACTS_JSON="$(curl -fsSL "\${AUTH_HEADER[@]}" -H "Accept: application/vnd.github+json" \\
+            "https://api.github.com/repos/\${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" 2>/dev/null || echo '{}')"
 
-          if [ -n "\${LATEST_JSON}" ]; then
-            LAST_VER="$(python3 -c '
-          import json, re, sys
-          data = json.load(sys.stdin)
-          body = data.get("body") or ""
-          m = re.search(r"(?m)^VERSION_NAME=([^\\r\\n]+)", body)
-          raw = m.group(1).strip() if m else (data.get("tag_name") or data.get("name") or "")
-          raw = re.sub(r"^Widget\\s+Studio\\s*", "", raw, flags=re.I).strip()
-          raw = re.sub(r"^[vV]+", "", raw).strip()
-          print(raw)
-          ' <<< "\${LATEST_JSON}" 2>/dev/null || true)"
+          MAX_STEP="$(RELEASES_JSON="\${RELEASES_JSON}" ARTIFACTS_JSON="\${ARTIFACTS_JSON}" LOCAL_TAGS="\${LOCAL_TAGS}" python3 - <<'PY'
+          import json, os, re
 
-            if [[ "\${LAST_VER}" =~ ^([0-9]+)\\.([0-9]+)$ ]]; then
-              LAST_MAJOR="\${BASH_REMATCH[1]}"
-              LAST_MINOR="\${BASH_REMATCH[2]}"
-              LAST_STEP=$(( 10#\${LAST_MAJOR} * 10 + 10#\${LAST_MINOR} ))
-              if [ "\${LAST_STEP}" -ge 4 ]; then
-                NEXT_STEP=$(( LAST_STEP + 1 ))
-              fi
-            fi
+          best = 3  # First sequential version is step 4 => v0.4
+
+          def record(raw):
+              global best
+              if not raw:
+                  return
+              s = str(raw).strip()
+              s = re.sub(r"^Widget\\s+Studio\\s*", "", s, flags=re.I).strip()
+              # Match standalone vX.Y or X.Y (strictly 2 numeric segments, ignores legacy 0.3.51)
+              m = re.fullmatch(r"[vV]?(\\d+)\\.(\\d+)", s)
+              if m:
+                  step = int(m.group(1)) * 10 + int(m.group(2))
+                  if step > best:
+                      best = step
+
+          # 1. Releases
+          try:
+              releases = json.loads(os.environ.get("RELEASES_JSON", "[]"))
+              if isinstance(releases, list):
+                  for rel in releases:
+                      body = rel.get("body") or ""
+                      bm = re.search(r"(?m)^VERSION_NAME=([^\\r\\n]+)", body)
+                      if bm:
+                          record(bm.group(1))
+                      record(rel.get("tag_name") or "")
+                      record(rel.get("name") or "")
+          except Exception:
+              pass
+
+          # 2. Local + fetched Git tags
+          for line in os.environ.get("LOCAL_TAGS", "").splitlines():
+              record(line)
+
+          # 3. GitHub Actions artifacts (e.g. widget-studio-debug-v0.4-b20-2895689)
+          try:
+              art_payload = json.loads(os.environ.get("ARTIFACTS_JSON", "{}"))
+              for art in art_payload.get("artifacts") or []:
+                  name = art.get("name") or ""
+                  am = re.search(r"widget-studio-(?:debug-)?v(\\d+\\.\\d+)(?:-|$)", name)
+                  if am:
+                      record(am.group(1))
+          except Exception:
+              pass
+
+          print(best)
+          PY
+          )"
+
+          if ! [[ "\${MAX_STEP}" =~ ^[0-9]+$ ]]; then
+            MAX_STEP=3
+          fi
+          NEXT_STEP=$(( MAX_STEP + 1 ))
+          if [ "\${NEXT_STEP}" -lt 4 ]; then
+            NEXT_STEP=4
           fi
 
-          # Skip any version tag that already exists in git tags.
-          git fetch --tags --quiet 2>/dev/null || true
+          # Extra guard: never reuse an existing git tag.
           while git rev-parse "refs/tags/v$(( NEXT_STEP / 10 )).$(( NEXT_STEP % 10 ))" >/dev/null 2>&1; do
             NEXT_STEP=$(( NEXT_STEP + 1 ))
           done
@@ -4019,6 +4064,20 @@ jobs:
           name: \${{ steps.meta.outputs.artifact_name }}
           path: app/build/outputs/apk/debug/\${{ steps.meta.outputs.apk_base }}-debug.apk
           retention-days: 14
+      - name: Record build version tag
+        if: github.event_name != 'pull_request' && env.WIDGETS_KEYSTORE_PASSWORD == ''
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="\${{ steps.meta.outputs.tag_name }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git rev-parse "refs/tags/\${TAG}" >/dev/null 2>&1; then
+            git tag -a "\${TAG}" -m "Widget Studio \${TAG} (Build \${{ github.run_number }})"
+            git push origin "refs/tags/\${TAG}"
+          fi
       - name: Assemble signed release APK
         if: env.WIDGETS_KEYSTORE_PASSWORD != ''
         run: gradle assembleRelease
