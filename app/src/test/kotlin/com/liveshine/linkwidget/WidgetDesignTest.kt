@@ -27,4 +27,13 @@ class WidgetDesignTest {
         assertEquals(100, parsed?.progressPercent)
         assertEquals("dynamic", parsed?.colorMode)
     }
+
+    @Test
+    fun compareVersionNamesHandlesCrossRepoBuildNumbers() {
+        assertTrue(AppUpdateChecker.compareVersionNames("0.3.51", "0.4")!! < 0)
+        assertTrue(AppUpdateChecker.compareVersionNames("0.4", "0.3.51")!! > 0)
+        assertEquals(0, AppUpdateChecker.compareVersionNames("v0.4", "0.4"))
+        assertTrue(AppUpdateChecker.compareVersionNames("1.0", "0.9")!! > 0)
+        assertTrue(AppUpdateChecker.compareVersionNames("0.4.1", "0.4")!! > 0)
+    }
 }

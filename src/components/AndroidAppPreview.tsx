@@ -131,16 +131,36 @@ interface LatestBuildSnapshot {
   error: string | null;
 }
 
-const INSTALLED_BUILD_NAME = '0.3.51';
-const INSTALLED_BUILD_CODE = 51;
+const INSTALLED_BUILD_NAME = '0.4';
+const INSTALLED_BUILD_CODE = 17;
 const INSTALLED_BUILD_LABEL = `v${INSTALLED_BUILD_NAME} (Build ${INSTALLED_BUILD_CODE})`;
 
 function normalizeVersionName(raw: string): string {
   return raw
     .trim()
     .replace(/^Widget Studio\s*/i, '')
-    .replace(/^[vV]/, '')
+    .replace(/^[vV]+/, '')
     .trim();
+}
+
+function compareVersionNames(a: string, b: string): number | null {
+  const parse = (raw: string): number[] | null => {
+    const clean = normalizeVersionName(raw);
+    const match = clean.match(/^(\d+(?:\.\d+)*)/);
+    if (!match) return null;
+    const nums = match[1].split('.').map((p) => Number.parseInt(p, 10));
+    return nums.every((n) => Number.isFinite(n)) && nums.length > 0 ? nums : null;
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  if (!pa || !pb) return null;
+  const maxLen = Math.max(pa.length, pb.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    const va = pa[i] ?? 0;
+    const vb = pb[i] ?? 0;
+    if (va !== vb) return va > vb ? 1 : -1;
+  }
+  return 0;
 }
 
 const AI_MODEL_OPTIONS = [
@@ -400,7 +420,7 @@ export function AndroidAppPreview({
     if (updateTimerRef.current !== null) {
       window.clearInterval(updateTimerRef.current);
     }
-    const targetName = latestBuild?.latestName || '0.4';
+    const targetName = latestBuild?.latestName || '0.5';
     const totalMb = 12.4;
     const steps = [
       { percent: 14, status: `Downloading v${targetName}…` },
@@ -464,9 +484,12 @@ export function AndroidAppPreview({
         : String(release.tag_name || release.name || 'Latest');
       const cleanName = normalizeVersionName(name) || name;
       const publishedDate = release.published_at ? String(release.published_at).slice(0, 10) : null;
+      const cmp = compareVersionNames(cleanName, INSTALLED_BUILD_NAME);
       const isSame =
+        cmp === 0 ||
         cleanName.toLowerCase() === normalizeVersionName(INSTALLED_BUILD_NAME).toLowerCase();
-      const hasNewer = !isSame && code !== null && code > INSTALLED_BUILD_CODE;
+      const hasNewer =
+        !isSame && (cmp !== null ? cmp > 0 : code !== null && code > INSTALLED_BUILD_CODE);
       setLatestBuild({ latestName: cleanName, latestCode: code, publishedDate, error: null });
       setShowUpdateCard(hasNewer);
       showPhoneToast(
@@ -474,7 +497,9 @@ export function AndroidAppPreview({
           ? `Newer release available: v${cleanName}`
           : isSame
             ? 'Same build name installed — up to date.'
-            : `Latest release: v${cleanName}${code ? ` (Build ${code})` : ''}`
+            : cmp !== null && cmp < 0
+              ? `Installed v${INSTALLED_BUILD_NAME} is newer than v${cleanName}.`
+              : `Latest release: v${cleanName}${code ? ` (Build ${code})` : ''}`
       );
     } catch {
       setLatestBuild({
@@ -679,7 +704,7 @@ export function AndroidAppPreview({
                             >
                               {latestBuild?.latestName
                                 ? `v${latestBuild.latestName}${latestBuild.latestCode ? ` (Build ${latestBuild.latestCode})` : ''}`
-                                : 'v0.4 (Build 52)'}
+                                : 'v0.5 (Build 18)'}
                             </div>
                             {updateProgress && (
                               <div
@@ -1929,17 +1954,32 @@ export function AndroidAppPreview({
                         </div>
 
                         {(() => {
+                          const cmp = latestBuild?.latestName
+                            ? compareVersionNames(latestBuild.latestName, INSTALLED_BUILD_NAME)
+                            : null;
                           const sameName = Boolean(
                             latestBuild?.latestName &&
-                              normalizeVersionName(latestBuild.latestName).toLowerCase() ===
-                                normalizeVersionName(INSTALLED_BUILD_NAME).toLowerCase()
+                              (cmp === 0 ||
+                                normalizeVersionName(latestBuild.latestName).toLowerCase() ===
+                                  normalizeVersionName(INSTALLED_BUILD_NAME).toLowerCase())
+                          );
+                          const installedNewer = Boolean(
+                            latestBuild &&
+                              !latestBuild.error &&
+                              !sameName &&
+                              (cmp !== null
+                                ? cmp < 0
+                                : latestBuild.latestCode !== null &&
+                                  latestBuild.latestCode < INSTALLED_BUILD_CODE)
                           );
                           const updateAvailable = Boolean(
                             latestBuild &&
                               !latestBuild.error &&
                               !sameName &&
-                              latestBuild.latestCode !== null &&
-                              latestBuild.latestCode > INSTALLED_BUILD_CODE
+                              (cmp !== null
+                                ? cmp > 0
+                                : latestBuild.latestCode !== null &&
+                                  latestBuild.latestCode > INSTALLED_BUILD_CODE)
                           );
                           return (
                             <div
@@ -2000,14 +2040,16 @@ export function AndroidAppPreview({
                                   }}
                                 >
                                   {!latestBuild
-                                    ? 'Compares build name before showing any update.'
+                                    ? 'Compares semantic version before showing any update.'
                                     : latestBuild.error
                                       ? latestBuild.error
                                       : sameName
                                         ? 'Same build name installed — you are up to date.'
-                                        : updateAvailable
-                                          ? `Newer build available${latestBuild.publishedDate ? ` · ${latestBuild.publishedDate}` : ''}`
-                                          : 'You already have the latest build.'}
+                                        : installedNewer
+                                          ? `Installed v${INSTALLED_BUILD_NAME} is newer than latest release (v${latestBuild.latestName}).`
+                                          : updateAvailable
+                                            ? `Newer build available${latestBuild.publishedDate ? ` · ${latestBuild.publishedDate}` : ''}`
+                                            : 'You already have the latest build.'}
                                 </div>
                               </div>
                               <div className="mt-2.5 flex items-center gap-2">
@@ -2016,14 +2058,14 @@ export function AndroidAppPreview({
                                   data-testid="apk-check-latest"
                                   disabled={checkingLatest}
                                   onClick={handleCheckLatestBuild}
-                                  className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-full text-[11px] font-semibold transition-opacity hover:opacity-90 disabled:opacity-60"
+                                  className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[11px] font-semibold transition-opacity hover:opacity-90 disabled:opacity-60"
                                   style={{
                                     backgroundColor: scheme.secondaryContainer,
                                     color: scheme.onSecondaryContainer,
                                   }}
                                 >
                                   <RefreshCw
-                                    className={`h-3.5 w-3.5 ${checkingLatest ? 'animate-spin' : ''}`}
+                                    className={`h-3.5 w-3.5 shrink-0 ${checkingLatest ? 'animate-spin' : ''}`}
                                     aria-hidden="true"
                                   />
                                   {checkingLatest ? 'Checking…' : 'Check latest'}
@@ -2037,7 +2079,7 @@ export function AndroidAppPreview({
                                       setUpdateStatusNote(null);
                                       switchApkTab('create');
                                     }}
-                                    className="inline-flex h-9 items-center justify-center rounded-full px-3.5 text-[11px] font-semibold"
+                                    className="inline-flex h-9 items-center justify-center whitespace-nowrap rounded-full px-3.5 text-[11px] font-semibold"
                                     style={{
                                       backgroundColor: scheme.primary,
                                       color: scheme.onPrimary,

@@ -2311,7 +2311,7 @@ private fun SettingsScreen(
                                     info.isUpdateAvailable -> "Newer build available${info.publishedDate?.let { " · $it" } ?: ""}"
                                     info.isSameName -> "Same build name installed — you are up to date."
                                     info.isUpToDate -> "You are up to date${info.publishedDate?.let { " · $it" } ?: ""}"
-                                    else -> "Installed build is newer than the latest release."
+                                    else -> "Installed v${info.installedName} is newer than latest release (v${info.latestName})."
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = when {
@@ -2333,6 +2333,7 @@ private fun SettingsScreen(
                             onClick = onCheckLatestBuild,
                             enabled = !isCheckingBuild && !isUpdating,
                             shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                             colors = ButtonDefaults.filledTonalButtonColors(
                                 containerColor = scheme.secondaryContainer,
                                 contentColor = scheme.onSecondaryContainer
@@ -2342,9 +2343,15 @@ private fun SettingsScreen(
                             if (isCheckingBuild) {
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                             } else {
-                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Check latest", fontWeight = FontWeight.SemiBold)
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    "Check latest",
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                         if (latestUpdate != null && info?.isUpdateAvailable == true) {
@@ -2352,6 +2359,7 @@ private fun SettingsScreen(
                                 onClick = { onInstallUpdate(latestUpdate) },
                                 enabled = !isUpdating,
                                 shape = RoundedCornerShape(999.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                 modifier = Modifier.weight(1f).height(44.dp)
                             ) {
                                 if (isUpdating) {
@@ -2359,10 +2367,18 @@ private fun SettingsScreen(
                                     Spacer(Modifier.width(6.dp))
                                     Text(
                                         updateProgress?.percent?.let { "$it%" } ?: "…",
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 } else {
-                                    Text("Install latest", fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "Install latest",
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }

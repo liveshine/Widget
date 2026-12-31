@@ -1499,19 +1499,44 @@ data class LatestBuildInfo(
     val update: AppUpdate?,
     val error: String? = null
 ) {
+    private val versionCmp: Int?
+        get() = if (latestName != null) {
+            AppUpdateChecker.compareVersionNames(latestName, installedName)
+        } else {
+            null
+        }
+
     val isSameName: Boolean
-        get() = latestName != null &&
-            AppUpdateChecker.normalizeVersionName(latestName)
-                .equals(AppUpdateChecker.normalizeVersionName(installedName), ignoreCase = true)
+        get() = latestName != null && (
+            versionCmp == 0 ||
+                AppUpdateChecker.normalizeVersionName(latestName)
+                    .equals(AppUpdateChecker.normalizeVersionName(installedName), ignoreCase = true)
+            )
 
     val isUpdateAvailable: Boolean
-        get() = update != null && latestCode != null && !isSameName && latestCode > installedCode
+        get() {
+            val cmp = versionCmp
+            return when {
+                update == null || latestName == null || isSameName -> false
+                cmp != null -> cmp > 0
+                latestCode != null -> latestCode > installedCode
+                else -> false
+            }
+        }
 
     val isUpToDate: Boolean
-        get() = latestName != null && (isSameName || (latestCode != null && latestCode == installedCode))
+        get() = latestName != null && (isSameName || (versionCmp == null && latestCode != null && latestCode == installedCode))
 
     val isInstalledNewer: Boolean
-        get() = latestCode != null && !isSameName && latestCode < installedCode
+        get() {
+            val cmp = versionCmp
+            return when {
+                latestName == null || isSameName -> false
+                cmp != null -> cmp < 0
+                latestCode != null -> latestCode < installedCode
+                else -> false
+            }
+        }
 }
 
 object AppUpdateChecker {
@@ -1525,6 +1550,30 @@ object AppUpdateChecker {
             .removePrefix("v")
             .removePrefix("V")
             .trim()
+    }
+
+    /**
+     * Compares leading numeric version parts (e.g. "0.3.51-abc" vs "0.4").
+     * Returns > 0 if [a] is newer than [b], 0 if equal, < 0 if older,
+     * or null if either string does not start with a numeric version.
+     */
+    fun compareVersionNames(a: String, b: String): Int? {
+        val partsA = parseNumericVersion(a) ?: return null
+        val partsB = parseNumericVersion(b) ?: return null
+        val maxLen = maxOf(partsA.size, partsB.size)
+        for (i in 0 until maxLen) {
+            val va = partsA.getOrElse(i) { 0 }
+            val vb = partsB.getOrElse(i) { 0 }
+            if (va != vb) return va.compareTo(vb)
+        }
+        return 0
+    }
+
+    private fun parseNumericVersion(raw: String): List<Int>? {
+        val clean = normalizeVersionName(raw)
+        val match = Regex("^(\\\\d+(?:\\\\.\\\\d+)*)").find(clean) ?: return null
+        return match.groupValues[1].split('.').mapNotNull { it.toIntOrNull() }
+            .takeIf { it.isNotEmpty() }
     }
 
     fun currentVersionLabel(context: Context): String {
@@ -1603,9 +1652,16 @@ object AppUpdateChecker {
                     }
                 }
             }
-            val isSame = cleanLatestName.equals(normalizeVersionName(installedName), ignoreCase = true)
-            val latestAppUpdate = if (!isSame && code != null && code > installedCode && (apkUrl != null || fallbackUrl != null)) {
-                AppUpdate(code, cleanLatestName, apkUrl ?: fallbackUrl.orEmpty(), sha)
+            val cmp = compareVersionNames(cleanLatestName, installedName)
+            val isSame = cmp == 0 || cleanLatestName.equals(normalizeVersionName(installedName), ignoreCase = true)
+            val isStrictlyNewer = when {
+                isSame -> false
+                cmp != null -> cmp > 0
+                code != null -> code > installedCode
+                else -> false
+            }
+            val latestAppUpdate = if (isStrictlyNewer && (apkUrl != null || fallbackUrl != null)) {
+                AppUpdate(code ?: installedCode, cleanLatestName, apkUrl ?: fallbackUrl.orEmpty(), sha)
             } else {
                 null
             }
