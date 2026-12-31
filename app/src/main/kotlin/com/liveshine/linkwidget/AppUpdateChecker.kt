@@ -19,6 +19,17 @@ object AppUpdateChecker {
     private const val LATEST_API =
         "https://api.github.com/repos/liveshine/Widgets/releases/latest"
 
+    fun currentVersionLabel(context: Context): String {
+        return try {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+            val name = info.versionName ?: "0.3.0"
+            "v$name (Build $code)"
+        } catch (_: Exception) {
+            "v0.3.0"
+        }
+    }
+
     fun findUpdate(context: Context): AppUpdate? {
         val installed = try {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -46,14 +57,20 @@ object AppUpdateChecker {
             val sha = Regex("(?m)^SHA256=([A-Fa-f0-9]{64})\\s*$").find(body)?.groupValues?.getOrNull(1)?.lowercase()
             val assets = release.optJSONArray("assets") ?: return null
             var apkUrl: String? = null
+            var fallbackUrl: String? = null
             for (i in 0 until assets.length()) {
                 val asset = assets.optJSONObject(i) ?: continue
-                if (asset.optString("name") == "widget-studio.apk") {
-                    apkUrl = asset.optString("browser_download_url").takeIf { it.startsWith("https://") }
+                val assetName = asset.optString("name")
+                val url = asset.optString("browser_download_url").takeIf { it.startsWith("https://") } ?: continue
+                if (assetName == "widget-studio.apk") {
+                    apkUrl = url
                     break
                 }
+                if (fallbackUrl == null && assetName.startsWith("widget-studio") && assetName.endsWith(".apk")) {
+                    fallbackUrl = url
+                }
             }
-            apkUrl?.let { AppUpdate(code, name, it, sha) }
+            (apkUrl ?: fallbackUrl)?.let { AppUpdate(code, name, it, sha) }
         } finally {
             conn.disconnect()
         }

@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   BatteryMedium,
   CalendarDays,
   Camera,
   Check,
+  CheckCircle2,
   Download,
   Image as ImageIcon,
+  Info,
   Layers,
   LayoutGrid,
   Link2,
@@ -111,6 +114,14 @@ export function AndroidAppPreview({
   // Phone-internal M3 Snackbar message
   const [phoneSnackbar, setPhoneSnackbar] = useState<string | null>(null);
 
+  // API connection test state matching MainActivity.kt SettingsScreen
+  const [testingConn, setTestingConn] = useState(false);
+  const [connStatus, setConnStatus] = useState<
+    | { ok: true; message: string }
+    | { ok: false; message: string }
+    | null
+  >(null);
+
   const showPhoneToast = (message: string) => {
     setPhoneSnackbar(message);
     window.setTimeout(() => {
@@ -145,22 +156,46 @@ export function AndroidAppPreview({
         showPhoneToast(data.error || 'Could not read link details.');
         return;
       }
-      if (data.title && !promptInput.trim()) {
+      const meta = data.metadata ?? data;
+      if (meta.title && !promptInput.trim()) {
         setPromptInput(
-          `${data.title}${data.description ? ` — ${String(data.description).slice(0, 80)}` : ''}`
+          `${meta.title}${meta.description ? ` — ${String(meta.description).slice(0, 80)}` : ''}`
         );
       }
       onUpdateDesign({
-        url: data.url || candidate,
-        title: data.title ? String(data.title).slice(0, 46) : design.title,
-        subtitle: data.description ? String(data.description).slice(0, 96) : design.subtitle,
-        imageUrl: data.imageUrl || design.imageUrl,
+        url: meta.url || candidate,
+        title: meta.title ? String(meta.title).slice(0, 46) : design.title,
+        subtitle: meta.description ? String(meta.description).slice(0, 96) : design.subtitle,
+        imageUrl: meta.imageUrl || design.imageUrl,
       });
       showPhoneToast('Loaded link details.');
     } catch {
       showPhoneToast('Network error while reading link.');
     } finally {
       setFetchingMeta(false);
+    }
+  };
+
+  const handleTestConnection = async () => {
+    setTestingConn(true);
+    setConnStatus(null);
+    try {
+      const resp = await fetch('/api/check-connection', { method: 'POST' });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        const msg = data.error || 'Could not verify Gemini connection.';
+        setConnStatus({ ok: false, message: msg });
+        showPhoneToast(msg);
+      } else {
+        const msg = `Connected · using ${data.model}`;
+        setConnStatus({ ok: true, message: msg });
+        showPhoneToast(msg);
+      }
+    } catch {
+      setConnStatus({ ok: false, message: 'Network error while checking connection.' });
+      showPhoneToast('Network error while checking connection.');
+    } finally {
+      setTestingConn(false);
     }
   };
 
@@ -173,16 +208,17 @@ export function AndroidAppPreview({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          prompt: effectivePrompt,
+          instruction: effectivePrompt,
           url: safeUrl,
           templateHint,
           sizePreset: design.sizePreset,
           colorMode: design.colorMode,
-          isDarkTheme: scheme.dark,
-          imageUrl: design.imageUrl,
-          metadata: {
+          darkTheme: scheme.dark,
+          seedColor: scheme.primary,
+          pageMetadata: {
             title: design.title,
             description: design.subtitle,
+            imageUrl: design.imageUrl,
           },
         }),
       });
@@ -841,9 +877,44 @@ export function AndroidAppPreview({
                             className="mt-2 text-[11px] leading-relaxed"
                             style={{ color: scheme.onSurfaceVariant }}
                           >
-                            On the installed APK, your key is encrypted locally in Android Keystore.
-                            This live browser preview generates via the server route automatically.
+                            On the installed APK, your key is encrypted locally in Android Keystore
+                            (default <span className="font-mono">gemini-3.5-flash-lite</span> with
+                            auto-fallback). This live preview calls the server route automatically.
                           </p>
+                          {connStatus && (
+                            <div
+                              data-testid="apk-conn-status"
+                              className="mt-2.5 flex items-center gap-2 rounded-xl px-3 py-2 text-[11px] font-medium"
+                              style={{
+                                backgroundColor: connStatus.ok
+                                  ? scheme.primaryContainer
+                                  : '#5C1E1E',
+                                color: connStatus.ok
+                                  ? scheme.onPrimaryContainer
+                                  : '#FFDAD6',
+                              }}
+                            >
+                              {connStatus.ok ? (
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              ) : (
+                                <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              )}
+                              <span className="min-w-0 break-words">{connStatus.message}</span>
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            disabled={testingConn}
+                            onClick={handleTestConnection}
+                            className="mt-2.5 inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-full text-[11px] font-semibold transition-opacity hover:opacity-90 disabled:opacity-60"
+                            style={{
+                              backgroundColor: scheme.secondaryContainer,
+                              color: scheme.onSecondaryContainer,
+                            }}
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            {testingConn ? 'Testing connection…' : 'Test API connection'}
+                          </button>
                         </div>
 
                         <div
@@ -853,14 +924,33 @@ export function AndroidAppPreview({
                             border: `1px solid ${scheme.outlineVariant}6B`,
                           }}
                         >
-                          <div
-                            className="text-[13px] font-semibold"
-                            style={{ color: scheme.onSurface }}
-                          >
-                            In-app updates
+                          <div className="flex items-center gap-3">
+                            <span
+                              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                              style={{
+                                backgroundColor: scheme.primaryContainer,
+                                color: scheme.onPrimaryContainer,
+                              }}
+                            >
+                              <Info className="h-4 w-4" aria-hidden="true" />
+                            </span>
+                            <div className="min-w-0">
+                              <div
+                                className="text-[13px] font-semibold"
+                                style={{ color: scheme.onSurface }}
+                              >
+                                This build &amp; updates
+                              </div>
+                              <div
+                                className="text-[11px] font-semibold"
+                                style={{ color: scheme.primary }}
+                              >
+                                Unique tag per build (v0.3.run-sha-date)
+                              </div>
+                            </div>
                           </div>
                           <p
-                            className="mt-1 text-[11px] leading-relaxed"
+                            className="mt-2 text-[11px] leading-relaxed"
                             style={{ color: scheme.onSurfaceVariant }}
                           >
                             Polls <span className="font-mono">liveshine/Widgets</span> releases

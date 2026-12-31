@@ -671,9 +671,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
@@ -790,6 +793,19 @@ private fun WidgetStudioApp(
     var latest by remember { mutableStateOf(WidgetPreferences.getLatest(context)) }
     var recent by remember { mutableStateOf(WidgetPreferences.getRecent(context)) }
     var hasKey by remember { mutableStateOf(ApiKeyVault.hasSavedKey(context)) }
+    val settingsPrefs = remember {
+        context.getSharedPreferences("widget_studio_settings", android.content.Context.MODE_PRIVATE)
+    }
+    var activeModel by remember {
+        mutableStateOf(
+            settingsPrefs.getString("gemini_model", GeminiClient.DEFAULT_MODEL)
+                ?.takeIf { it.isNotBlank() }
+                ?: GeminiClient.DEFAULT_MODEL
+        )
+    }
+    var connectionState by remember { mutableStateOf<ConnectionResult?>(null) }
+    var isTestingConnection by remember { mutableStateOf(false) }
+    val installedVersionLabel = remember { AppUpdateChecker.currentVersionLabel(context) }
 
     // In-app GitHub Release updater state
     var availableUpdate by remember { mutableStateOf<AppUpdate?>(null) }
@@ -997,15 +1013,15 @@ private fun WidgetStudioApp(
                                 val cleanedUrl = url.trim().let {
                                     if (it.isBlank()) "" else if (it.startsWith("http")) it else "https://$it"
                                 }
-                                val result = withContext(Dispatchers.IO) {
+                                val (result, usedModel) = withContext(Dispatchers.IO) {
                                     val meta = if (cleanedUrl.isNotBlank()) {
                                         runCatching { LinkReader.read(cleanedUrl) }
                                             .getOrElse { LinkMetadata(cleanedUrl, "Widget", "", "") }
                                     } else LinkMetadata("", prompt.take(46), "", "")
 
-                                    val generated = GeminiClient.generate(
+                                    val outcome = GeminiClient.generate(
                                         apiKey = key,
-                                        model = GeminiClient.DEFAULT_MODEL,
+                                        model = activeModel,
                                         instruction = prompt.ifBlank { "Clean Material 3 widget." },
                                         metadata = meta,
                                         imageUri = imageUri,
@@ -1014,8 +1030,12 @@ private fun WidgetStudioApp(
                                         colorMode = colorMode,
                                         isDarkTheme = darkTheme
                                     )
-                                    val cachedPath = WidgetImageCache.cacheIfNeeded(context, generated)
-                                    generated.copy(cachedImagePath = cachedPath)
+                                    val cachedPath = WidgetImageCache.cacheIfNeeded(context, outcome.design)
+                                    outcome.design.copy(cachedImagePath = cachedPath) to outcome.usedModel
+                                }
+                                if (usedModel != activeModel) {
+                                    activeModel = usedModel
+                                    settingsPrefs.edit().putString("gemini_model", usedModel).apply()
                                 }
                                 WidgetPreferences.saveLatest(context, result)
                                 LinkGlanceWidget().updateAll(context)
@@ -1061,16 +1081,46 @@ private fun WidgetStudioApp(
             2 -> SettingsScreen(
                 padding = innerPadding,
                 hasSavedKey = hasKey,
+                activeModel = activeModel,
+                installedVersionLabel = installedVersionLabel,
+                connectionState = connectionState,
+                isTestingConnection = isTestingConnection,
                 dynamicColor = dynamicColor,
                 onToggleDynamicColor = onToggleDynamicColor,
                 onSaveKey = { value ->
-                    ApiKeyVault.save(context, value)
+                    val cleaned = value.trim()
+                    ApiKeyVault.save(context, cleaned)
                     hasKey = true
+                    connectionState = null
                     scope.launch { snackbar.showSnackbar("API key encrypted in Android Keystore.") }
+                },
+                onTestConnection = { typedKey ->
+                    val keyToTest = typedKey.trim().ifBlank { ApiKeyVault.read(context).orEmpty() }
+                    if (keyToTest.isBlank()) {
+                        connectionState = ConnectionResult.Failed("Paste or save a Gemini API key first.")
+                    } else {
+                        isTestingConnection = true
+                        connectionState = null
+                        scope.launch {
+                            val result = GeminiClient.testConnection(keyToTest, activeModel)
+                            connectionState = result
+                            isTestingConnection = false
+                            if (result is ConnectionResult.Connected) {
+                                activeModel = result.model
+                                settingsPrefs.edit().putString("gemini_model", result.model).apply()
+                                snackbar.showSnackbar("Connected using \${result.model}")
+                            } else if (result is ConnectionResult.Failed) {
+                                snackbar.showSnackbar(result.message)
+                            }
+                        }
+                    }
                 },
                 onForgetKey = {
                     ApiKeyVault.clear(context)
                     hasKey = false
+                    connectionState = null
+                    activeModel = GeminiClient.DEFAULT_MODEL
+                    settingsPrefs.edit().remove("gemini_model").apply()
                     scope.launch { snackbar.showSnackbar("Saved key removed.") }
                 }
             )
@@ -1629,7 +1679,9 @@ private fun MiniWidgetCanvas(
                             .clip(RoundedCornerShape(999.dp)),
                         color = accentColor,
                         trackColor = fgColor.copy(alpha = 0.14f),
-                        strokeCap = StrokeCap.Round
+                        strokeCap = StrokeCap.Round,
+                        gapSize = 0.dp,
+                        drawStopIndicator = {}
                     )
                     Text(subtitleText, style = MaterialTheme.typography.bodySmall, color = mutedColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -1925,9 +1977,14 @@ private fun SettingsIconBadge(icon: ImageVector) {
 private fun SettingsScreen(
     padding: PaddingValues,
     hasSavedKey: Boolean,
+    activeModel: String,
+    installedVersionLabel: String,
+    connectionState: ConnectionResult?,
+    isTestingConnection: Boolean,
     dynamicColor: Boolean,
     onToggleDynamicColor: (Boolean) -> Unit,
     onSaveKey: (String) -> Unit,
+    onTestConnection: (String) -> Unit,
     onForgetKey: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1984,12 +2041,14 @@ private fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         SettingsIconBadge(Icons.Rounded.Shield)
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text("Gemini API key", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                if (hasSavedKey) "Encrypted in Android Keystore." else "Not configured on this device yet.",
+                                if (hasSavedKey) "Encrypted in Android Keystore · $activeModel" else "Not configured yet · $activeModel",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -2011,6 +2070,63 @@ private fun SettingsScreen(
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (connectionState != null) {
+                        val isConnected = connectionState is ConnectionResult.Connected
+                        val bannerBg = if (isConnected) scheme.primaryContainer else scheme.errorContainer
+                        val bannerFg = if (isConnected) scheme.onPrimaryContainer else scheme.onErrorContainer
+                        val bannerIcon = if (isConnected) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline
+                        val bannerText = when (connectionState) {
+                            is ConnectionResult.Connected ->
+                                "Connected · using \${connectionState.model} (\${connectionState.availableModels} models ready)"
+                            is ConnectionResult.Failed ->
+                                connectionState.message
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = bannerBg,
+                            contentColor = bannerFg,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(bannerIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Text(
+                                    bannerText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = { onTestConnection(keyInput) },
+                        enabled = !isTestingConnection,
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = scheme.secondaryContainer,
+                            contentColor = scheme.onSecondaryContainer
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                    ) {
+                        if (isTestingConnection) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = scheme.onSecondaryContainer
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Testing connection…", fontWeight = FontWeight.SemiBold)
+                        } else {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Test API connection", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -2042,9 +2158,23 @@ private fun SettingsScreen(
             StudioCard {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("In-app updates", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        SettingsIconBadge(Icons.Rounded.Info)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("This build & updates", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                installedVersionLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                     Text(
                         "Checks liveshine/Widgets releases every 15 minutes and verifies the SHA-256 checksum before launching the Android installer.",
                         style = MaterialTheme.typography.bodySmall,
@@ -2117,9 +2247,25 @@ jobs:
     runs-on: ubuntu-latest
     env:
       WIDGETS_KEYSTORE_PASSWORD: \${{ secrets.WIDGETS_KEYSTORE_PASSWORD }}
-      WIDGET_VERSION_NAME: 0.3.\${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
+      - name: Compute unique build name
+        id: meta
+        shell: bash
+        run: |
+          SHORT_SHA="$(echo "\${GITHUB_SHA}" | cut -c1-7)"
+          BUILD_STAMP="$(date -u +%Y%m%d-%H%M)"
+          VERSION_NAME="0.3.\${{ github.run_number }}-\${SHORT_SHA}-\${BUILD_STAMP}"
+          APK_BASE="widget-studio-v\${VERSION_NAME}"
+          ARTIFACT_NAME="widget-studio-debug-b\${{ github.run_number }}-a\${{ github.run_attempt }}-\${SHORT_SHA}-\${BUILD_STAMP}"
+          TAG_NAME="widget-studio-b\${{ github.run_number }}-a\${{ github.run_attempt }}-\${SHORT_SHA}-\${BUILD_STAMP}"
+          echo "WIDGET_VERSION_NAME=\${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "short_sha=\${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "version_name=\${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_base=\${APK_BASE}" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=\${ARTIFACT_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=\${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Build ID: \${APK_BASE}"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -2150,10 +2296,14 @@ jobs:
           test -s "$GITHUB_WORKSPACE/app-signing.p12"
       - name: Assemble debug APK
         run: gradle assembleDebug
+      - name: Name debug APK uniquely
+        shell: bash
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk "app/build/outputs/apk/debug/\${{ steps.meta.outputs.apk_base }}-debug.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: linkwidget-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: \${{ steps.meta.outputs.artifact_name }}
+          path: app/build/outputs/apk/debug/\${{ steps.meta.outputs.apk_base }}-debug.apk
           retention-days: 14
       - name: Assemble signed release APK
         if: env.WIDGETS_KEYSTORE_PASSWORD != ''
@@ -2162,20 +2312,23 @@ jobs:
         if: env.WIDGETS_KEYSTORE_PASSWORD != ''
         id: sha
         run: |
+          cp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/\${{ steps.meta.outputs.apk_base }}.apk"
           cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/widget-studio.apk
           echo "hash=$(sha256sum app/build/outputs/apk/release/widget-studio.apk | awk '{print $1}')" >> "$GITHUB_OUTPUT"
       - name: Publish latest release
         if: github.event_name != 'pull_request' && env.WIDGETS_KEYSTORE_PASSWORD != ''
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: widget-studio-build-\${{ github.run_number }}
-          name: Widget Studio build \${{ github.run_number }}
+          tag_name: \${{ steps.meta.outputs.tag_name }}
+          name: Widget Studio \${{ steps.meta.outputs.version_name }}
           body: |
             VERSION_CODE=\${{ github.run_number }}
-            VERSION_NAME=0.3.\${{ github.run_number }}
+            VERSION_NAME=\${{ steps.meta.outputs.version_name }}
             SHA256=\${{ steps.sha.outputs.hash }}
-            Material 3 + Dynamic Color release.
-          files: app/build/outputs/apk/release/widget-studio.apk
+            Material 3 + Dynamic Color release (\${{ steps.meta.outputs.short_sha }}).
+          files: |
+            app/build/outputs/apk/release/widget-studio.apk
+            app/build/outputs/apk/release/\${{ steps.meta.outputs.apk_base }}.apk
           make_latest: true
         env:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}

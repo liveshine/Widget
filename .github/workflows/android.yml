@@ -16,9 +16,25 @@ jobs:
     runs-on: ubuntu-latest
     env:
       WIDGETS_KEYSTORE_PASSWORD: ${{ secrets.WIDGETS_KEYSTORE_PASSWORD }}
-      WIDGET_VERSION_NAME: 0.3.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
+      - name: Compute unique build name
+        id: meta
+        shell: bash
+        run: |
+          SHORT_SHA="$(echo "${GITHUB_SHA}" | cut -c1-7)"
+          BUILD_STAMP="$(date -u +%Y%m%d-%H%M)"
+          VERSION_NAME="0.3.${{ github.run_number }}-${SHORT_SHA}-${BUILD_STAMP}"
+          APK_BASE="widget-studio-v${VERSION_NAME}"
+          ARTIFACT_NAME="widget-studio-debug-b${{ github.run_number }}-a${{ github.run_attempt }}-${SHORT_SHA}-${BUILD_STAMP}"
+          TAG_NAME="widget-studio-b${{ github.run_number }}-a${{ github.run_attempt }}-${SHORT_SHA}-${BUILD_STAMP}"
+          echo "WIDGET_VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_base=${APK_BASE}" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=${ARTIFACT_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Build ID: ${APK_BASE}"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -49,10 +65,14 @@ jobs:
           test -s "$GITHUB_WORKSPACE/app-signing.p12"
       - name: Assemble debug APK
         run: gradle assembleDebug
+      - name: Name debug APK uniquely
+        shell: bash
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk "app/build/outputs/apk/debug/${{ steps.meta.outputs.apk_base }}-debug.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: linkwidget-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: ${{ steps.meta.outputs.artifact_name }}
+          path: app/build/outputs/apk/debug/${{ steps.meta.outputs.apk_base }}-debug.apk
           retention-days: 14
       - name: Assemble signed release APK
         if: env.WIDGETS_KEYSTORE_PASSWORD != ''
@@ -61,20 +81,23 @@ jobs:
         if: env.WIDGETS_KEYSTORE_PASSWORD != ''
         id: sha
         run: |
+          cp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/${{ steps.meta.outputs.apk_base }}.apk"
           cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/widget-studio.apk
           echo "hash=$(sha256sum app/build/outputs/apk/release/widget-studio.apk | awk '{print $1}')" >> "$GITHUB_OUTPUT"
       - name: Publish latest release
         if: github.event_name != 'pull_request' && env.WIDGETS_KEYSTORE_PASSWORD != ''
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: widget-studio-build-${{ github.run_number }}
-          name: Widget Studio build ${{ github.run_number }}
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: Widget Studio ${{ steps.meta.outputs.version_name }}
           body: |
             VERSION_CODE=${{ github.run_number }}
-            VERSION_NAME=0.3.${{ github.run_number }}
+            VERSION_NAME=${{ steps.meta.outputs.version_name }}
             SHA256=${{ steps.sha.outputs.hash }}
-            Material 3 + Dynamic Color release.
-          files: app/build/outputs/apk/release/widget-studio.apk
+            Material 3 + Dynamic Color release (${{ steps.meta.outputs.short_sha }}).
+          files: |
+            app/build/outputs/apk/release/widget-studio.apk
+            app/build/outputs/apk/release/${{ steps.meta.outputs.apk_base }}.apk
           make_latest: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

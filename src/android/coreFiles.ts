@@ -753,7 +753,9 @@ object WidgetImageCache {
     summary: 'Adds strict responseSchema, Material 3 aesthetic prompt guidance, colorMode awareness, and contrast validation.',
     content: `package com.liveshine.linkwidget
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -761,14 +763,60 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 
+sealed class ConnectionResult {
+    data class Connected(val model: String, val availableModels: Int) : ConnectionResult()
+    data class Failed(val message: String, val httpCode: Int? = null) : ConnectionResult()
+}
+
+data class GenerateOutcome(
+    val design: WidgetDesign,
+    val usedModel: String
+)
+
 object GeminiClient {
-    const val DEFAULT_MODEL = "gemini-3.8-flash"
+    const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
     private const val MAX_ATTEMPTS = 3
     private val RETRYABLE = setOf(429, 500, 502, 503, 504)
     private val SUPPORTED_KINDS = setOf(
         "text", "image", "metric", "progress", "list",
         "actions", "clock", "calendar", "media"
     )
+    private val PREFERRED_MODEL_ORDER = listOf(
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-helium",
+        "gemini-3-flash-preview",
+        "gemini-2.5-pro"
+    )
+
+    suspend fun testConnection(
+        apiKey: String,
+        preferredModel: String = DEFAULT_MODEL
+    ): ConnectionResult = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) {
+            return@withContext ConnectionResult.Failed("Enter or save a Gemini API key first.")
+        }
+        try {
+            val models = fetchAvailableModels(cleanKey)
+            if (models.isEmpty()) {
+                return@withContext ConnectionResult.Failed(
+                    "Connected to Google, but no text generation models are enabled for this key."
+                )
+            }
+            val chosen = pickBestModel(models, preferredModel)
+            ConnectionResult.Connected(model = chosen, availableModels = models.size)
+        } catch (e: HttpFailure) {
+            ConnectionResult.Failed(friendlyHttpError(e.code, e.detail), e.code)
+        } catch (e: SocketTimeoutException) {
+            ConnectionResult.Failed("Connection timed out. Check your internet connection.")
+        } catch (e: IOException) {
+            ConnectionResult.Failed("Network error: \${e.message ?: "could not reach Gemini."}")
+        } catch (e: Exception) {
+            ConnectionResult.Failed(e.message ?: "Connection check failed.")
+        }
+    }
 
     suspend fun generate(
         apiKey: String,
@@ -781,8 +829,11 @@ object GeminiClient {
         colorMode: String = WidgetDesign.COLOR_DYNAMIC,
         isDarkTheme: Boolean = true,
         onStatus: (String) -> Unit = {}
-    ): WidgetDesign {
-        val modelId = model.trim().ifBlank { DEFAULT_MODEL }
+    ): GenerateOutcome = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        require(cleanKey.isNotBlank()) { "Add your Gemini API key in Settings first." }
+
+        var modelId = model.trim().ifBlank { DEFAULT_MODEL }
         require(Regex("^[A-Za-z0-9._-]{1,100}$").matches(modelId)) {
             "Model ID contains unsupported characters."
         }
@@ -823,13 +874,15 @@ object GeminiClient {
         val systemInstruction = """
             You are a senior Android Material 3 and Jetpack Glance widget designer.
             Craft calm, balanced, glanceable home-screen widgets for Android 15 / Material You.
+            Return ONLY one valid JSON object with keys: kind, eyebrow, title, subtitle, metricValue, metricLabel, progressPercent, items, actions, buttonLabel, backgroundColor, textColor, accentColor, imageUrl, designNotes.
             Rules:
+            - kind must be one of: text, image, metric, progress, list, actions, clock, calendar, media.
             - Natural Sentence case or Title Case; avoid shouting ALL CAPS.
             - Crisp hierarchy: titles <= 46 chars, subtitles <= 96 chars, verbs on buttons ("Resume", "Listen", "Open").
-            - Never invent live data, fake times, fake weather, metrics, or unverified URLs.
+            - Never invent live data, fake times, fake weather, or unverified URLs.
             - For clock widgets, leave time out of text fields because Android TextClock renders live time.
             - Action URLs must match the Source URL or URLs written inside the user prompt verbatim.
-            - Tonal palette harmony: use refined Material 3 surfaces (avoid harsh #000000 + neon lime unless asked).
+            - Tonal palette harmony: refined Material 3 surfaces (avoid harsh #000000 + neon lime unless asked).
             - Guarantee WCAG AA contrast: textColor >= 4.5:1 and accentColor >= 3.0:1 vs backgroundColor.
         """.trimIndent()
 
@@ -845,20 +898,24 @@ object GeminiClient {
             User request: \${instruction.take(700)}
         """.trimIndent()
 
-        val request = JSONObject()
-            .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction))))
-            .put("contents", JSONArray().put(
-                JSONObject().put("role", "user")
-                    .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
-            ))
-            .put("generationConfig", JSONObject()
-                .put("responseMimeType", "application/json")
-                .put("responseSchema", schema))
-
-        val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent")
+        var useSchema = true
+        var didAutoSwitchModel = false
         var lastError: Exception? = null
 
         for (attempt in 0 until MAX_ATTEMPTS) {
+            val genConfig = JSONObject().put("responseMimeType", "application/json")
+            if (useSchema) {
+                genConfig.put("responseSchema", schema)
+            }
+            val request = JSONObject()
+                .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction))))
+                .put("contents", JSONArray().put(
+                    JSONObject().put("role", "user")
+                        .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+                ))
+                .put("generationConfig", genConfig)
+
+            val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent")
             val conn = endpoint.openConnection() as HttpURLConnection
             try {
                 conn.requestMethod = "POST"
@@ -866,7 +923,7 @@ object GeminiClient {
                 conn.readTimeout = 45_000
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                conn.setRequestProperty("x-goog-api-key", apiKey)
+                conn.setRequestProperty("x-goog-api-key", cleanKey)
                 conn.outputStream.use { it.write(request.toString().toByteArray(Charsets.UTF_8)) }
 
                 val code = conn.responseCode
@@ -874,22 +931,40 @@ object GeminiClient {
                     ?.bufferedReader()?.use { it.readText() }.orEmpty()
 
                 if (code !in 200..299) {
+                    val detail = extractError(body)
+                    // Auto-discover an available model for this API key on 404
+                    if (code == 404 && !didAutoSwitchModel && attempt < MAX_ATTEMPTS - 1) {
+                        didAutoSwitchModel = true
+                        val models = runCatching { fetchAvailableModels(cleanKey) }.getOrDefault(emptyList())
+                        val fallback = pickBestModel(models, DEFAULT_MODEL)
+                        if (models.isNotEmpty() && fallback != modelId) {
+                            modelId = fallback
+                            onStatus("Switching to available model $modelId…")
+                            continue
+                        }
+                    }
+                    // Retry without strict responseSchema if the model rejects schema features
+                    if (code == 400 && useSchema && detail.contains("schema", ignoreCase = true) && attempt < MAX_ATTEMPTS - 1) {
+                        useSchema = false
+                        continue
+                    }
                     if (code in RETRYABLE && attempt < MAX_ATTEMPTS - 1) {
                         onStatus("Gemini is busy (HTTP $code). Retrying…")
                         delay(1_200L shl attempt)
                         continue
                     }
-                    throw IllegalStateException("Gemini HTTP $code: \${extractError(body)}")
+                    throw IllegalStateException(friendlyHttpError(code, detail))
                 }
-                return parseResponse(body, metadata, imageUri, sizePreset, requestedKind, colorMode, instruction)
+                val design = parseResponse(body, metadata, imageUri, sizePreset, requestedKind, colorMode, instruction)
+                return@withContext GenerateOutcome(design = design, usedModel = modelId)
             } catch (e: SocketTimeoutException) {
                 lastError = e
-                if (attempt == MAX_ATTEMPTS - 1) throw IllegalStateException("Gemini timed out.", e)
+                if (attempt == MAX_ATTEMPTS - 1) throw IllegalStateException("Gemini timed out. Try again.", e)
                 onStatus("Request timed out. Retrying…")
                 delay(1_000L)
             } catch (e: IOException) {
                 lastError = e
-                if (attempt == MAX_ATTEMPTS - 1) throw IllegalStateException("Network connection failed.", e)
+                if (attempt == MAX_ATTEMPTS - 1) throw IllegalStateException("Network error. Check your connection.", e)
                 onStatus("Network issue. Retrying…")
                 delay(1_200L shl attempt)
             } finally {
@@ -899,11 +974,80 @@ object GeminiClient {
         throw IllegalStateException("Could not complete Gemini request.", lastError)
     }
 
-    private fun extractError(raw: String): String = try {
-        JSONObject(raw).optJSONObject("error")?.optString("message").orEmpty()
-            .ifBlank { "No details provided." }
-    } catch (_: Exception) {
-        "No details provided."
+    private class HttpFailure(val code: Int, val detail: String) : Exception(detail)
+
+    private fun fetchAvailableModels(apiKey: String): List<String> {
+        val conn = URL("https://generativelanguage.googleapis.com/v1beta/models").openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "GET"
+            conn.connectTimeout = 12_000
+            conn.readTimeout = 15_000
+            conn.setRequestProperty("Accept", "application/json")
+            conn.setRequestProperty("x-goog-api-key", apiKey)
+
+            val code = conn.responseCode
+            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+
+            if (code !in 200..299) {
+                throw HttpFailure(code, extractError(body))
+            }
+
+            val arr = JSONObject(body).optJSONArray("models") ?: JSONArray()
+            val excludedTokens = listOf("embedding", "tts", "imagen", "veo", "lyria", "live", "aqa", "audio")
+            val result = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val methods = obj.optJSONArray("supportedGenerationMethods") ?: continue
+                var supportsGenerate = false
+                for (j in 0 until methods.length()) {
+                    if (methods.optString(j) == "generateContent") {
+                        supportsGenerate = true
+                        break
+                    }
+                }
+                if (!supportsGenerate) continue
+                val id = obj.optString("name").removePrefix("models/").trim()
+                val lower = id.lowercase()
+                if (id.isNotBlank() && lower.contains("gemini") && excludedTokens.none { lower.contains(it) }) {
+                    result.add(id)
+                }
+            }
+            return result
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun pickBestModel(available: List<String>, preferred: String): String {
+        val cleanPreferred = preferred.trim()
+        if (cleanPreferred in available) return cleanPreferred
+        for (candidate in PREFERRED_MODEL_ORDER) {
+            if (candidate in available) return candidate
+        }
+        return available.firstOrNull { it.contains("flash", ignoreCase = true) }
+            ?: available.firstOrNull()
+            ?: DEFAULT_MODEL
+    }
+
+    private fun friendlyHttpError(code: Int, detail: String): String {
+        val clean = detail.take(180)
+        return when (code) {
+            400 -> if (clean.contains("API key", ignoreCase = true)) "Invalid API key (HTTP 400). Double-check the key in Settings." else "Request rejected (HTTP 400): $clean"
+            401, 403 -> "API key rejected (HTTP $code): $clean"
+            404 -> "Model not available for this key (HTTP 404). Tap Test connection in Settings."
+            429 -> "Rate limit or quota reached (HTTP 429). Wait a moment and try again."
+            else -> "Gemini HTTP $code: $clean"
+        }
+    }
+
+    private fun extractError(raw: String): String {
+        return try {
+            JSONObject(raw).optJSONObject("error")?.optString("message").orEmpty()
+                .ifBlank { "No details provided." }
+        } catch (_: Exception) {
+            "No details provided."
+        }
     }
 
     private fun parseResponse(
@@ -922,7 +1066,12 @@ object GeminiClient {
                 append(parts.optJSONObject(i)?.optString("text").orEmpty())
             }
         }.trim()
-        val json = JSONObject(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1))
+        val start = text.indexOf('{')
+        val end = text.lastIndexOf('}')
+        require(start >= 0 && end > start) {
+            "Gemini returned an unexpected response format. Try again."
+        }
+        val json = JSONObject(text.substring(start, end + 1))
 
         val allowedUrls = LinkedHashSet<String>().apply {
             if (metadata.url.isNotBlank()) add(metadata.url)
@@ -1158,6 +1307,17 @@ object AppUpdateChecker {
     private const val LATEST_API =
         "https://api.github.com/repos/liveshine/Widgets/releases/latest"
 
+    fun currentVersionLabel(context: Context): String {
+        return try {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+            val name = info.versionName ?: "0.3.0"
+            "v$name (Build $code)"
+        } catch (_: Exception) {
+            "v0.3.0"
+        }
+    }
+
     fun findUpdate(context: Context): AppUpdate? {
         val installed = try {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -1185,14 +1345,20 @@ object AppUpdateChecker {
             val sha = Regex("(?m)^SHA256=([A-Fa-f0-9]{64})\\\\s*$").find(body)?.groupValues?.getOrNull(1)?.lowercase()
             val assets = release.optJSONArray("assets") ?: return null
             var apkUrl: String? = null
+            var fallbackUrl: String? = null
             for (i in 0 until assets.length()) {
                 val asset = assets.optJSONObject(i) ?: continue
-                if (asset.optString("name") == "widget-studio.apk") {
-                    apkUrl = asset.optString("browser_download_url").takeIf { it.startsWith("https://") }
+                val assetName = asset.optString("name")
+                val url = asset.optString("browser_download_url").takeIf { it.startsWith("https://") } ?: continue
+                if (assetName == "widget-studio.apk") {
+                    apkUrl = url
                     break
                 }
+                if (fallbackUrl == null && assetName.startsWith("widget-studio") && assetName.endsWith(".apk")) {
+                    fallbackUrl = url
+                }
             }
-            apkUrl?.let { AppUpdate(code, name, it, sha) }
+            (apkUrl ?: fallbackUrl)?.let { AppUpdate(code, name, it, sha) }
         } finally {
             conn.disconnect()
         }

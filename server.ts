@@ -319,6 +319,29 @@ app.post('/api/fetch-link-meta', async (req: Request, res: Response) => {
   }
 });
 
+app.post('/api/check-connection', async (_req: Request, res: Response) => {
+  try {
+    const ai = getAiClient();
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      input: 'Reply with OK.',
+      store: false,
+    });
+    const text = interaction.output_text?.trim() || '';
+    if (!text) {
+      res.status(502).json({ ok: false, error: 'Gemini returned an empty reply.' });
+      return;
+    }
+    res.json({ ok: true, model: 'gemini-helium' });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Connection failed.';
+    res.status(message.includes('GEMINI_API_KEY') ? 500 : 502).json({
+      ok: false,
+      error: message,
+    });
+  }
+});
+
 app.post('/api/generate-widget', async (req: Request, res: Response) => {
   const body = req.body ?? {};
   const rawUrl = typeof body.url === 'string' ? body.url.trim() : '';
