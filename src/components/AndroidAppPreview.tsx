@@ -12,6 +12,7 @@ import {
   Mail,
   MessageSquare,
   Moon,
+  Palette,
   Settings,
   ShieldCheck,
   Signal,
@@ -292,35 +293,46 @@ export function AndroidAppPreview({
                     </div>
                   </div>
 
-                  {/* CenterAlignedTopAppBar */}
+                  {/* CenterAlignedTopAppBar matching MainActivity.kt */}
                   <div
-                    className="flex h-12 shrink-0 items-center justify-center border-b px-4"
+                    className="flex h-13 shrink-0 items-center justify-center border-b px-4 py-2.5"
                     style={{
                       backgroundColor: scheme.surface,
-                      borderColor: `${scheme.outlineVariant}66`,
+                      borderColor: `${scheme.outlineVariant}59`,
                     }}
                   >
-                    <span
-                      className="font-display text-[17px] font-semibold tracking-tight"
-                      style={{ color: scheme.onSurface }}
-                    >
-                      Widget Studio
-                    </span>
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className="flex h-7 w-7 items-center justify-center rounded-[10px]"
+                        style={{
+                          backgroundColor: scheme.primaryContainer,
+                          color: scheme.onPrimaryContainer,
+                        }}
+                      >
+                        <Sparkles className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <span
+                        className="font-display text-[17px] font-semibold tracking-tight"
+                        style={{ color: scheme.onSurface }}
+                      >
+                        Widget Studio
+                      </span>
+                    </div>
                   </div>
 
                   {/* Scrollable Screen Body */}
                   <div className="studio-scroll relative flex-1 overflow-y-auto px-3.5 py-3.5">
                     {/* TAB 1: CreateScreen */}
                     {apkTab === 'create' && (
-                      <div className="flex flex-col gap-3.5 pb-4">
+                      <div className="flex flex-col gap-3 pb-4">
                         {/* Restored In-App GitHub Release Updater Card */}
                         {showUpdateCard && (
                           <div
                             data-testid="apk-update-card"
-                            className="rounded-2xl p-3.5 shadow-sm"
+                            className="rounded-3xl p-4"
                             style={{
                               backgroundColor: scheme.surfaceLow,
-                              border: `1px solid ${scheme.outlineVariant}66`,
+                              border: `1px solid ${scheme.outlineVariant}6B`,
                             }}
                           >
                             <div
@@ -330,7 +342,7 @@ export function AndroidAppPreview({
                               Update available
                             </div>
                             <div
-                              className="mt-0.5 text-[14px] font-semibold"
+                              className="mt-0.5 text-[15px] font-semibold"
                               style={{ color: scheme.onSurface }}
                             >
                               Widget Studio 0.3.14
@@ -373,12 +385,12 @@ export function AndroidAppPreview({
                           </div>
                         )}
 
-                        {/* Latest Widget Card matching MainActivity.kt ElevatedCard */}
+                        {/* Live Widget Preview Card matching MainActivity.kt StudioCard */}
                         <div
-                          className="rounded-2xl p-3.5 shadow-sm"
+                          className="rounded-3xl p-3.5"
                           style={{
                             backgroundColor: scheme.surfaceLow,
-                            border: `1px solid ${scheme.outlineVariant}66`,
+                            border: `1px solid ${scheme.outlineVariant}6B`,
                           }}
                         >
                           <div className="mb-2.5 flex items-center justify-between gap-2">
@@ -403,214 +415,232 @@ export function AndroidAppPreview({
                           <WidgetRenderer design={design} scheme={scheme} compactPreview />
                         </div>
 
-                        {/* Link OutlinedTextField */}
-                        <div className="flex flex-col gap-1">
-                          <label
-                            htmlFor="apk-url"
-                            className="text-[11px] font-medium"
-                            style={{ color: scheme.onSurfaceVariant }}
-                          >
-                            Link (optional)
-                          </label>
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              id="apk-url"
-                              type="url"
-                              value={urlInput}
-                              onChange={(e) => setUrlInput(e.target.value)}
-                              placeholder="https://example.com"
-                              className="h-9 min-w-0 flex-1 rounded-xl border bg-transparent px-3 text-xs outline-none focus:ring-2"
+                        {/* Tonal Composer Card (Link + Fetch + Prompt) */}
+                        <div
+                          className="flex flex-col gap-3 rounded-3xl p-3.5"
+                          style={{
+                            backgroundColor: scheme.surfaceLow,
+                            border: `1px solid ${scheme.outlineVariant}6B`,
+                          }}
+                        >
+                          <div className="flex flex-col gap-1.5">
+                            <label
+                              htmlFor="apk-url"
+                              className="text-[11px] font-medium"
+                              style={{ color: scheme.onSurfaceVariant }}
+                            >
+                              Link (optional)
+                            </label>
+                            <div className="flex items-center gap-2">
+                              <div
+                                className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-2xl px-3"
+                                style={{ backgroundColor: scheme.surfaceHigh }}
+                              >
+                                <Link2
+                                  className="h-3.5 w-3.5 shrink-0"
+                                  style={{ color: scheme.onSurfaceVariant }}
+                                  aria-hidden="true"
+                                />
+                                <input
+                                  id="apk-url"
+                                  type="url"
+                                  value={urlInput}
+                                  onChange={(e) => setUrlInput(e.target.value)}
+                                  placeholder="https://example.com"
+                                  className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:opacity-65"
+                                  style={{ color: scheme.onSurface }}
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={handleFetchMeta}
+                                disabled={fetchingMeta}
+                                className="inline-flex h-10 shrink-0 items-center justify-center rounded-2xl px-3.5 text-[11px] font-semibold transition-opacity hover:opacity-85 disabled:opacity-50"
+                                style={{
+                                  backgroundColor: scheme.secondaryContainer,
+                                  color: scheme.onSecondaryContainer,
+                                }}
+                              >
+                                {fetchingMeta ? '…' : 'Fetch'}
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-col gap-1.5">
+                            <label
+                              htmlFor="apk-prompt"
+                              className="text-[11px] font-medium"
+                              style={{ color: scheme.onSurfaceVariant }}
+                            >
+                              Describe your widget
+                            </label>
+                            <textarea
+                              id="apk-prompt"
+                              rows={2}
+                              value={promptInput}
+                              onChange={(e) => setPromptInput(e.target.value)}
+                              placeholder="Study tracker at 68%, calm daily agenda, quick shortcuts…"
+                              className="w-full resize-none rounded-2xl px-3 py-2.5 text-xs leading-snug outline-none placeholder:opacity-65"
                               style={{
-                                borderColor: scheme.outlineVariant,
+                                backgroundColor: scheme.surfaceHigh,
                                 color: scheme.onSurface,
                               }}
                             />
-                            <button
-                              type="button"
-                              onClick={handleFetchMeta}
-                              disabled={fetchingMeta}
-                              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-semibold transition-opacity hover:opacity-85 disabled:opacity-50"
-                              style={{
-                                borderColor: scheme.outlineVariant,
-                                color: scheme.onSurface,
-                              }}
+                          </div>
+                        </div>
+
+                        {/* Tonal Style & Layout Options Card */}
+                        <div
+                          className="flex flex-col gap-3.5 rounded-3xl p-3.5"
+                          style={{
+                            backgroundColor: scheme.surfaceLow,
+                            border: `1px solid ${scheme.outlineVariant}6B`,
+                          }}
+                        >
+                          {/* Template tonal chips */}
+                          <div>
+                            <div
+                              className="mb-1.5 text-[11px] font-semibold"
+                              style={{ color: scheme.onSurface }}
                             >
-                              <Link2 className="h-3 w-3" aria-hidden="true" />
-                              {fetchingMeta ? '…' : 'Fetch'}
-                            </button>
+                              Template
+                            </div>
+                            <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
+                              {TEMPLATE_CATALOG.map((item) => {
+                                const selected = templateHint === item.id;
+                                return (
+                                  <button
+                                    key={item.id}
+                                    type="button"
+                                    onClick={() => setTemplateHint(item.id)}
+                                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition-colors"
+                                    style={
+                                      selected
+                                        ? {
+                                            backgroundColor: scheme.secondaryContainer,
+                                            color: scheme.onSecondaryContainer,
+                                          }
+                                        : {
+                                            backgroundColor: scheme.surfaceHigh,
+                                            color: scheme.onSurfaceVariant,
+                                          }
+                                    }
+                                  >
+                                    {selected && <Check className="h-3 w-3" aria-hidden="true" />}
+                                    {item.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {/* Size tonal pill track */}
+                          <div>
+                            <div
+                              className="mb-1.5 text-[11px] font-semibold"
+                              style={{ color: scheme.onSurface }}
+                            >
+                              Size
+                            </div>
+                            <div
+                              className="grid grid-cols-4 gap-1 rounded-full p-1"
+                              style={{ backgroundColor: scheme.surfaceHigh }}
+                            >
+                              {SIZES.map((s) => {
+                                const active = design.sizePreset === s;
+                                return (
+                                  <button
+                                    key={s}
+                                    type="button"
+                                    onClick={() => onUpdateDesign({ sizePreset: s })}
+                                    className="rounded-full py-1.5 text-[11px] font-semibold tabular-nums transition-colors"
+                                    style={{
+                                      backgroundColor: active
+                                        ? scheme.secondaryContainer
+                                        : 'transparent',
+                                      color: active
+                                        ? scheme.onSecondaryContainer
+                                        : scheme.onSurfaceVariant,
+                                    }}
+                                  >
+                                    {s}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {/* Color source tonal pill track */}
+                          <div>
+                            <div
+                              className="mb-1.5 text-[11px] font-semibold"
+                              style={{ color: scheme.onSurface }}
+                            >
+                              Color source
+                            </div>
+                            <div
+                              className="grid grid-cols-2 gap-1 rounded-full p-1"
+                              style={{ backgroundColor: scheme.surfaceHigh }}
+                            >
+                              {(
+                                [
+                                  ['dynamic', 'Dynamic', Palette],
+                                  ['ai', 'AI palette', Sparkles],
+                                ] as const
+                              ).map(([mode, label, ModeIcon]) => {
+                                const active =
+                                  mode === 'dynamic'
+                                    ? design.colorMode === 'dynamic'
+                                    : design.colorMode !== 'dynamic';
+                                return (
+                                  <button
+                                    key={mode}
+                                    type="button"
+                                    onClick={() => onUpdateDesign({ colorMode: mode })}
+                                    className="inline-flex items-center justify-center gap-1.5 rounded-full py-1.5 text-[11px] font-semibold transition-colors"
+                                    style={{
+                                      backgroundColor: active
+                                        ? scheme.secondaryContainer
+                                        : 'transparent',
+                                      color: active
+                                        ? scheme.onSecondaryContainer
+                                        : scheme.onSurfaceVariant,
+                                    }}
+                                  >
+                                    <ModeIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                                    {label}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
                         </div>
 
-                        {/* Prompt OutlinedTextField */}
-                        <div className="flex flex-col gap-1">
-                          <label
-                            htmlFor="apk-prompt"
-                            className="text-[11px] font-medium"
-                            style={{ color: scheme.onSurfaceVariant }}
-                          >
-                            Describe your widget
-                          </label>
-                          <textarea
-                            id="apk-prompt"
-                            rows={2}
-                            value={promptInput}
-                            onChange={(e) => setPromptInput(e.target.value)}
-                            placeholder="Study tracker at 68%, calm daily agenda, quick shortcuts…"
-                            className="w-full resize-none rounded-xl border bg-transparent px-3 py-2 text-xs leading-snug outline-none focus:ring-2"
-                            style={{
-                              borderColor: scheme.outlineVariant,
-                              color: scheme.onSurface,
-                            }}
-                          />
-                        </div>
-
-                        {/* Template FilterChips (non-destructive) */}
-                        <div>
-                          <div
-                            className="mb-1.5 text-[11px] font-semibold"
-                            style={{ color: scheme.onSurface }}
-                          >
-                            Template
-                          </div>
-                          <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-1">
-                            {TEMPLATE_CATALOG.map((item) => {
-                              const selected = templateHint === item.id;
-                              return (
-                                <button
-                                  key={item.id}
-                                  type="button"
-                                  onClick={() => setTemplateHint(item.id)}
-                                  className="shrink-0 whitespace-nowrap rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors"
-                                  style={
-                                    selected
-                                      ? {
-                                          backgroundColor: scheme.secondaryContainer,
-                                          borderColor: 'transparent',
-                                          color: scheme.onSecondaryContainer,
-                                        }
-                                      : {
-                                          backgroundColor: 'transparent',
-                                          borderColor: scheme.outlineVariant,
-                                          color: scheme.onSurfaceVariant,
-                                        }
-                                  }
-                                >
-                                  {item.label}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        {/* Size SegmentedButtonRow */}
-                        <div>
-                          <div
-                            className="mb-1.5 text-[11px] font-semibold"
-                            style={{ color: scheme.onSurface }}
-                          >
-                            Size
-                          </div>
-                          <div
-                            className="grid grid-cols-4 overflow-hidden rounded-full border"
-                            style={{ borderColor: scheme.outlineVariant }}
-                          >
-                            {SIZES.map((s, idx) => {
-                              const active = design.sizePreset === s;
-                              return (
-                                <button
-                                  key={s}
-                                  type="button"
-                                  onClick={() => onUpdateDesign({ sizePreset: s })}
-                                  className="py-1.5 text-[11px] font-semibold tabular-nums transition-colors"
-                                  style={{
-                                    backgroundColor: active
-                                      ? scheme.secondaryContainer
-                                      : 'transparent',
-                                    color: active
-                                      ? scheme.onSecondaryContainer
-                                      : scheme.onSurfaceVariant,
-                                    borderLeft:
-                                      idx > 0 ? `1px solid ${scheme.outlineVariant}` : undefined,
-                                  }}
-                                >
-                                  {s}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        {/* Color source SegmentedButtonRow */}
-                        <div>
-                          <div
-                            className="mb-1.5 text-[11px] font-semibold"
-                            style={{ color: scheme.onSurface }}
-                          >
-                            Color source
-                          </div>
-                          <div
-                            className="grid grid-cols-2 overflow-hidden rounded-full border"
-                            style={{ borderColor: scheme.outlineVariant }}
-                          >
-                            {(
-                              [
-                                ['dynamic', 'Dynamic'],
-                                ['ai', 'AI palette'],
-                              ] as const
-                            ).map(([mode, label], idx) => {
-                              const active =
-                                mode === 'dynamic'
-                                  ? design.colorMode === 'dynamic'
-                                  : design.colorMode !== 'dynamic';
-                              return (
-                                <button
-                                  key={mode}
-                                  type="button"
-                                  onClick={() => onUpdateDesign({ colorMode: mode })}
-                                  className="py-1.5 text-[11px] font-semibold transition-colors"
-                                  style={{
-                                    backgroundColor: active
-                                      ? scheme.secondaryContainer
-                                      : 'transparent',
-                                    color: active
-                                      ? scheme.onSecondaryContainer
-                                      : scheme.onSurfaceVariant,
-                                    borderLeft:
-                                      idx > 0 ? `1px solid ${scheme.outlineVariant}` : undefined,
-                                  }}
-                                >
-                                  {label}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        {/* Image + Generate Buttons */}
-                        <div className="flex items-center gap-2 pt-0.5">
+                        {/* Primary Action Row */}
+                        <div className="flex items-center gap-2.5 pt-0.5">
                           <button
                             type="button"
                             onClick={handleCycleImage}
-                            className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-full border text-xs font-semibold transition-opacity hover:opacity-85"
+                            className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-opacity hover:opacity-85"
                             style={{
-                              borderColor: scheme.outlineVariant,
+                              backgroundColor: scheme.surfaceHigh,
                               color: scheme.onSurface,
                             }}
                           >
-                            <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                            <ImageIcon className="h-4 w-4" aria-hidden="true" />
                             {hasCover ? 'Image set' : 'Image'}
                           </button>
                           <button
                             type="button"
                             onClick={handleGenerate}
                             disabled={generating}
-                            className="inline-flex h-10 flex-[1.5] items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-60"
+                            className="inline-flex h-11 flex-[1.45] items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-60"
                             style={{
                               backgroundColor: scheme.primary,
                               color: scheme.onPrimary,
                             }}
                           >
-                            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                            <Sparkles className="h-4 w-4" aria-hidden="true" />
                             {generating ? 'Generating…' : 'Generate widget'}
                           </button>
                         </div>
@@ -621,7 +651,22 @@ export function AndroidAppPreview({
                     {apkTab === 'library' && (
                       <div className="flex flex-col gap-2.5 pb-4">
                         {library.length === 0 ? (
-                          <div className="py-16 text-center">
+                          <div
+                            className="mt-10 flex flex-col items-center rounded-3xl px-6 py-8 text-center"
+                            style={{
+                              backgroundColor: scheme.surfaceLow,
+                              border: `1px solid ${scheme.outlineVariant}6B`,
+                            }}
+                          >
+                            <span
+                              className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl"
+                              style={{
+                                backgroundColor: scheme.primaryContainer,
+                                color: scheme.onPrimaryContainer,
+                              }}
+                            >
+                              <Layers className="h-6 w-6" aria-hidden="true" />
+                            </span>
                             <div
                               className="text-sm font-semibold"
                               style={{ color: scheme.onSurface }}
@@ -636,55 +681,74 @@ export function AndroidAppPreview({
                             </p>
                           </div>
                         ) : (
-                          library.map((item) => (
-                            <div
-                              key={item.id}
-                              className="flex items-center gap-2.5 rounded-2xl p-3 shadow-sm"
-                              style={{
-                                backgroundColor: scheme.surfaceLow,
-                                border: `1px solid ${scheme.outlineVariant}66`,
-                              }}
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div
-                                  className="truncate text-[13px] font-semibold"
-                                  style={{ color: scheme.onSurface }}
+                          library.map((item) => {
+                            const swatchBg =
+                              item.colorMode === 'dynamic'
+                                ? scheme.primaryContainer
+                                : item.backgroundColor;
+                            const swatchDot =
+                              item.colorMode === 'dynamic'
+                                ? scheme.primary
+                                : item.accentColor;
+                            return (
+                              <div
+                                key={item.id}
+                                className="flex items-center gap-3 rounded-3xl p-3"
+                                style={{
+                                  backgroundColor: scheme.surfaceLow,
+                                  border: `1px solid ${scheme.outlineVariant}6B`,
+                                }}
+                              >
+                                <span
+                                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl"
+                                  style={{ backgroundColor: swatchBg }}
                                 >
-                                  {item.title}
+                                  <span
+                                    className="h-3.5 w-3.5 rounded-full"
+                                    style={{ backgroundColor: swatchDot }}
+                                  />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <div
+                                    className="truncate text-[13px] font-semibold"
+                                    style={{ color: scheme.onSurface }}
+                                  >
+                                    {item.title}
+                                  </div>
+                                  <div
+                                    className="mt-0.5 truncate text-[10px]"
+                                    style={{ color: scheme.onSurfaceVariant }}
+                                  >
+                                    {item.kind} · {item.colorMode} · {item.sizePreset}
+                                  </div>
                                 </div>
-                                <div
-                                  className="mt-0.5 truncate text-[10px]"
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onSelectFromLibrary(item);
+                                    setApkTab('create');
+                                    showPhoneToast(`Active widget: ${item.title}`);
+                                  }}
+                                  className="rounded-full px-3 py-1.5 text-[11px] font-semibold"
+                                  style={{
+                                    backgroundColor: scheme.secondaryContainer,
+                                    color: scheme.onSecondaryContainer,
+                                  }}
+                                >
+                                  Use
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteFromLibrary(item.id)}
+                                  aria-label={`Delete ${item.title}`}
+                                  className="rounded-full p-1.5 transition-opacity hover:opacity-75"
                                   style={{ color: scheme.onSurfaceVariant }}
                                 >
-                                  {item.kind} · {item.colorMode} · {item.sizePreset}
-                                </div>
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onSelectFromLibrary(item);
-                                  setApkTab('create');
-                                  showPhoneToast(`Active widget: ${item.title}`);
-                                }}
-                                className="rounded-full px-3 py-1.5 text-[11px] font-semibold"
-                                style={{
-                                  backgroundColor: scheme.secondaryContainer,
-                                  color: scheme.onSecondaryContainer,
-                                }}
-                              >
-                                Use
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onDeleteFromLibrary(item.id)}
-                                aria-label={`Delete ${item.title}`}
-                                className="rounded-full p-1.5 transition-opacity hover:opacity-75"
-                                style={{ color: scheme.onSurfaceVariant }}
-                              >
-                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                              </button>
-                            </div>
-                          ))
+                            );
+                          })
                         )}
                       </div>
                     )}
@@ -693,25 +757,36 @@ export function AndroidAppPreview({
                     {apkTab === 'settings' && (
                       <div className="flex flex-col gap-3 pb-4">
                         <div
-                          className="flex items-center justify-between gap-3 rounded-2xl p-3.5 shadow-sm"
+                          className="flex items-center justify-between gap-3 rounded-3xl p-4"
                           style={{
                             backgroundColor: scheme.surfaceLow,
-                            border: `1px solid ${scheme.outlineVariant}66`,
+                            border: `1px solid ${scheme.outlineVariant}6B`,
                           }}
                         >
-                          <div className="min-w-0">
-                            <div
-                              className="text-[13px] font-semibold"
-                              style={{ color: scheme.onSurface }}
+                          <div className="flex min-w-0 items-center gap-3">
+                            <span
+                              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                              style={{
+                                backgroundColor: scheme.primaryContainer,
+                                color: scheme.onPrimaryContainer,
+                              }}
                             >
-                              Dynamic wallpaper colors
+                              <Palette className="h-4 w-4" aria-hidden="true" />
+                            </span>
+                            <div className="min-w-0">
+                              <div
+                                className="text-[13px] font-semibold"
+                                style={{ color: scheme.onSurface }}
+                              >
+                                Dynamic wallpaper colors
+                              </div>
+                              <p
+                                className="mt-0.5 text-[11px] leading-snug"
+                                style={{ color: scheme.onSurfaceVariant }}
+                              >
+                                Sync app and widgets with Android 12+ Material You.
+                              </p>
                             </div>
-                            <p
-                              className="mt-0.5 text-[11px] leading-snug"
-                              style={{ color: scheme.onSurfaceVariant }}
-                            >
-                              Sync app and widgets with Android 12+ Material You.
-                            </p>
                           </div>
                           <button
                             type="button"
@@ -739,18 +814,22 @@ export function AndroidAppPreview({
                         </div>
 
                         <div
-                          className="rounded-2xl p-3.5 shadow-sm"
+                          className="rounded-3xl p-4"
                           style={{
                             backgroundColor: scheme.surfaceLow,
-                            border: `1px solid ${scheme.outlineVariant}66`,
+                            border: `1px solid ${scheme.outlineVariant}6B`,
                           }}
                         >
-                          <div className="flex items-center gap-2">
-                            <ShieldCheck
-                              className="h-4 w-4 shrink-0"
-                              style={{ color: scheme.primary }}
-                              aria-hidden="true"
-                            />
+                          <div className="flex items-center gap-3">
+                            <span
+                              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                              style={{
+                                backgroundColor: scheme.primaryContainer,
+                                color: scheme.onPrimaryContainer,
+                              }}
+                            >
+                              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                            </span>
                             <div
                               className="text-[13px] font-semibold"
                               style={{ color: scheme.onSurface }}
@@ -759,7 +838,7 @@ export function AndroidAppPreview({
                             </div>
                           </div>
                           <p
-                            className="mt-1.5 text-[11px] leading-relaxed"
+                            className="mt-2 text-[11px] leading-relaxed"
                             style={{ color: scheme.onSurfaceVariant }}
                           >
                             On the installed APK, your key is encrypted locally in Android Keystore.
@@ -768,10 +847,10 @@ export function AndroidAppPreview({
                         </div>
 
                         <div
-                          className="rounded-2xl p-3.5 shadow-sm"
+                          className="rounded-3xl p-4"
                           style={{
                             backgroundColor: scheme.surfaceLow,
-                            border: `1px solid ${scheme.outlineVariant}66`,
+                            border: `1px solid ${scheme.outlineVariant}6B`,
                           }}
                         >
                           <div
