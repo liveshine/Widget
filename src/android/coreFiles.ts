@@ -873,20 +873,24 @@ object GeminiClient {
 
         val systemInstruction = """
             You are a senior Android Material 3 and Jetpack Glance widget designer.
-            Craft calm, balanced, glanceable home-screen widgets for Android 15 / Material You.
+            Craft calm, balanced, glanceable, AND EASILY CUSTOMIZABLE home-screen widgets for Android 15 / Material You.
             Return ONLY one valid JSON object with keys: kind, eyebrow, title, subtitle, metricValue, metricLabel, progressPercent, items, actions, buttonLabel, backgroundColor, textColor, accentColor, imageUrl, designNotes.
             Rules:
             - kind must be one of: text, image, metric, progress, list, actions, clock, calendar, media.
+            - Modular editable design: populate eyebrow, title, subtitle, and buttonLabel cleanly as independent short slots so the user can edit any word, number, progress percent, list item, or color later in the app without calling AI again.
             - Natural Sentence case or Title Case; avoid shouting ALL CAPS.
             - Crisp hierarchy: titles <= 46 chars, subtitles <= 96 chars, verbs on buttons ("Resume", "Listen", "Open").
             - Never invent live data, fake times, fake weather, or unverified URLs.
             - For clock widgets, leave time out of text fields because Android TextClock renders live time.
+            - For progress widgets, always include a realistic starter progressPercent (0-100) only if implied or requested; otherwise use 0.
             - Action URLs must match the Source URL or URLs written inside the user prompt verbatim.
             - Tonal palette harmony: refined Material 3 surfaces (avoid harsh #000000 + neon lime unless asked).
             - Guarantee WCAG AA contrast: textColor >= 4.5:1 and accentColor >= 3.0:1 vs backgroundColor.
+            - designNotes: one short tip naming which fields (e.g. progress, label, items, colors) the user can customize directly.
         """.trimIndent()
 
         val prompt = """
+            Design a customizable Material 3 Android home-screen widget.
             Template hint: $requestedKind
             Target size: $sizePreset
             Color mode: $colorMode (system theme: \${if (isDarkTheme) "dark" else "light"})
@@ -896,6 +900,7 @@ object GeminiClient {
             Preview image: \${metadata.imageUrl}
             Local image attached: \${if (imageUri.isBlank()) "no" else "yes"}
             User request: \${instruction.take(700)}
+            Keep every field short, cleanly separated, and easy for the user to tweak manually later.
         """.trimIndent()
 
         var useSchema = true
@@ -1303,6 +1308,20 @@ data class AppUpdate(
     val sha256: String?
 )
 
+data class LatestBuildInfo(
+    val installedCode: Long,
+    val installedName: String,
+    val latestCode: Long?,
+    val latestName: String?,
+    val publishedDate: String?,
+    val update: AppUpdate?,
+    val error: String? = null
+) {
+    val isUpdateAvailable: Boolean get() = latestCode != null && latestCode > installedCode
+    val isUpToDate: Boolean get() = latestCode != null && latestCode == installedCode
+    val isInstalledNewer: Boolean get() = latestCode != null && latestCode < installedCode
+}
+
 object AppUpdateChecker {
     private const val LATEST_API =
         "https://api.github.com/repos/liveshine/Widgets/releases/latest"
@@ -1318,12 +1337,13 @@ object AppUpdateChecker {
         }
     }
 
-    fun findUpdate(context: Context): AppUpdate? {
-        val installed = try {
+    fun fetchLatestBuild(context: Context): LatestBuildInfo {
+        val (installedCode, installedName) = try {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+            val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+            code to (info.versionName ?: "0.3.0")
         } catch (_: Exception) {
-            return null
+            0L to "0.3.0"
         }
 
         val conn = URL(LATEST_API).openConnection() as HttpURLConnection
@@ -1333,35 +1353,84 @@ object AppUpdateChecker {
             conn.readTimeout = 10_000
             conn.setRequestProperty("Accept", "application/vnd.github+json")
             conn.setRequestProperty("User-Agent", "WidgetStudio-Updater")
-            if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
+            val status = conn.responseCode
+            if (status != HttpURLConnection.HTTP_OK) {
+                return LatestBuildInfo(
+                    installedCode = installedCode,
+                    installedName = installedName,
+                    latestCode = null,
+                    latestName = null,
+                    publishedDate = null,
+                    update = null,
+                    error = "Could not check latest release (HTTP $status)."
+                )
+            }
             val release = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-            if (release.optBoolean("draft") || release.optBoolean("prerelease")) return null
+            if (release.optBoolean("draft") || release.optBoolean("prerelease")) {
+                return LatestBuildInfo(
+                    installedCode = installedCode,
+                    installedName = installedName,
+                    latestCode = null,
+                    latestName = null,
+                    publishedDate = null,
+                    update = null,
+                    error = "No stable release published yet."
+                )
+            }
             val body = release.optString("body")
             val code = Regex("(?m)^VERSION_CODE=(\\\\d+)\\\\s*$").find(body)?.groupValues?.getOrNull(1)?.toLongOrNull()
-                ?: return null
-            if (code <= installed) return null
             val name = Regex("(?m)^VERSION_NAME=([^\\\\r\\\\n]+)").find(body)?.groupValues?.getOrNull(1)?.trim()
-                ?: release.optString("name", "Update")
+                ?: release.optString("name", "Latest")
             val sha = Regex("(?m)^SHA256=([A-Fa-f0-9]{64})\\\\s*$").find(body)?.groupValues?.getOrNull(1)?.lowercase()
-            val assets = release.optJSONArray("assets") ?: return null
+            val published = release.optString("published_at").take(10).ifBlank { null }
+            val assets = release.optJSONArray("assets")
             var apkUrl: String? = null
             var fallbackUrl: String? = null
-            for (i in 0 until assets.length()) {
-                val asset = assets.optJSONObject(i) ?: continue
-                val assetName = asset.optString("name")
-                val url = asset.optString("browser_download_url").takeIf { it.startsWith("https://") } ?: continue
-                if (assetName == "widget-studio.apk") {
-                    apkUrl = url
-                    break
-                }
-                if (fallbackUrl == null && assetName.startsWith("widget-studio") && assetName.endsWith(".apk")) {
-                    fallbackUrl = url
+            if (assets != null) {
+                for (i in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(i) ?: continue
+                    val assetName = asset.optString("name")
+                    val url = asset.optString("browser_download_url").takeIf { it.startsWith("https://") } ?: continue
+                    if (assetName == "widget-studio.apk") {
+                        apkUrl = url
+                        break
+                    }
+                    if (fallbackUrl == null && assetName.startsWith("widget-studio") && assetName.endsWith(".apk")) {
+                        fallbackUrl = url
+                    }
                 }
             }
-            (apkUrl ?: fallbackUrl)?.let { AppUpdate(code, name, it, sha) }
+            val latestAppUpdate = if (code != null && (apkUrl != null || fallbackUrl != null)) {
+                AppUpdate(code, name, apkUrl ?: fallbackUrl.orEmpty(), sha)
+            } else {
+                null
+            }
+            LatestBuildInfo(
+                installedCode = installedCode,
+                installedName = installedName,
+                latestCode = code,
+                latestName = name,
+                publishedDate = published,
+                update = latestAppUpdate
+            )
+        } catch (e: Exception) {
+            LatestBuildInfo(
+                installedCode = installedCode,
+                installedName = installedName,
+                latestCode = null,
+                latestName = null,
+                publishedDate = null,
+                update = null,
+                error = e.message ?: "Network error while checking releases."
+            )
         } finally {
             conn.disconnect()
         }
+    }
+
+    fun findUpdate(context: Context): AppUpdate? {
+        val info = fetchLatestBuild(context)
+        return if (info.isUpdateAvailable) info.update else null
     }
 
     fun verifySha256(file: File, expectedHex: String): Boolean {

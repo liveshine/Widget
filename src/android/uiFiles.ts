@@ -704,8 +704,10 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Widgets
@@ -726,6 +728,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -833,6 +836,8 @@ private fun WidgetStudioApp(
     val installedVersionLabel = remember { AppUpdateChecker.currentVersionLabel(context) }
 
     // In-app GitHub Release updater state
+    var latestBuildInfo by remember { mutableStateOf<LatestBuildInfo?>(null) }
+    var isCheckingBuild by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<AppUpdate?>(null) }
     var isUpdating by remember { mutableStateOf(false) }
     var pendingDownloadId by remember { mutableStateOf<Long?>(null) }
@@ -840,11 +845,32 @@ private fun WidgetStudioApp(
     // Poll GitHub latest release on open and every 15 minutes while active
     LaunchedEffect(Unit) {
         while (true) {
-            val found = withContext(Dispatchers.IO) {
-                runCatching { AppUpdateChecker.findUpdate(context) }.getOrNull()
+            val info = withContext(Dispatchers.IO) {
+                AppUpdateChecker.fetchLatestBuild(context)
             }
-            availableUpdate = found
+            latestBuildInfo = info
+            availableUpdate = if (info.isUpdateAvailable) info.update else null
             delay(15 * 60 * 1000L)
+        }
+    }
+
+    fun launchUpdate(update: AppUpdate) {
+        isUpdating = true
+        scope.launch {
+            val result = UpdaterManager.downloadAndInstall(context, update)
+            isUpdating = false
+            when (result) {
+                is UpdateResult.InstalledPromptOpened -> {
+                    pendingDownloadId = null
+                }
+                is UpdateResult.NeedsInstallPermission -> {
+                    pendingDownloadId = result.downloadId
+                    snackbar.showSnackbar("Allow installing updates, then return here.")
+                }
+                is UpdateResult.Failed -> {
+                    snackbar.showSnackbar(result.message)
+                }
+            }
         }
     }
 
@@ -962,25 +988,7 @@ private fun WidgetStudioApp(
                 availableUpdate = availableUpdate,
                 isUpdating = isUpdating,
                 onDismissUpdate = { availableUpdate = null },
-                onStartUpdate = { update ->
-                    isUpdating = true
-                    scope.launch {
-                        val result = UpdaterManager.downloadAndInstall(context, update)
-                        isUpdating = false
-                        when (result) {
-                            is UpdateResult.InstalledPromptOpened -> {
-                                pendingDownloadId = null
-                            }
-                            is UpdateResult.NeedsInstallPermission -> {
-                                pendingDownloadId = result.downloadId
-                                snackbar.showSnackbar("Allow installing updates, then return here.")
-                            }
-                            is UpdateResult.Failed -> {
-                                snackbar.showSnackbar(result.message)
-                            }
-                        }
-                    }
-                },
+                onStartUpdate = { update -> launchUpdate(update) },
                 url = url,
                 onUrlChange = { url = it },
                 isFetchingLink = isFetchingLink,
@@ -1075,6 +1083,15 @@ private fun WidgetStudioApp(
                         }
                     }
                 },
+                onApplyCustomDesign = { edited ->
+                    WidgetPreferences.saveLatest(context, edited)
+                    latest = edited
+                    recent = WidgetPreferences.getRecent(context)
+                    scope.launch {
+                        LinkGlanceWidget().updateAll(context)
+                        snackbar.showSnackbar("Saved changes to \${edited.title}")
+                    }
+                },
                 onPin = {
                     val mgr = AppWidgetManager.getInstance(context)
                     if (Build.VERSION.SDK_INT >= 26 && mgr.isRequestPinAppWidgetSupported) {
@@ -1108,6 +1125,28 @@ private fun WidgetStudioApp(
                 hasSavedKey = hasKey,
                 activeModel = activeModel,
                 installedVersionLabel = installedVersionLabel,
+                latestBuildInfo = latestBuildInfo,
+                isCheckingBuild = isCheckingBuild,
+                isUpdating = isUpdating,
+                onCheckLatestBuild = {
+                    isCheckingBuild = true
+                    scope.launch {
+                        val info = withContext(Dispatchers.IO) {
+                            AppUpdateChecker.fetchLatestBuild(context)
+                        }
+                        latestBuildInfo = info
+                        availableUpdate = if (info.isUpdateAvailable) info.update else null
+                        isCheckingBuild = false
+                        val msg = when {
+                            info.error != null -> info.error
+                            info.isUpdateAvailable -> "Newer build available: v\${info.latestName}"
+                            info.isUpToDate -> "You are on the latest release."
+                            else -> "Installed build is newer than latest release."
+                        }
+                        snackbar.showSnackbar(msg)
+                    }
+                },
+                onInstallUpdate = { update -> launchUpdate(update) },
                 connectionState = connectionState,
                 isTestingConnection = isTestingConnection,
                 dynamicColor = dynamicColor,
@@ -1193,9 +1232,15 @@ private fun CreateScreen(
     isGenerating: Boolean,
     latest: WidgetDesign?,
     onGenerate: () -> Unit,
+    onApplyCustomDesign: (WidgetDesign) -> Unit,
     onPin: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    var showCustomizer by remember { mutableStateOf(false) }
+    var draftEdit by remember { mutableStateOf<WidgetDesign?>(null) }
+    var promptGoal by remember { mutableStateOf<String?>(null) }
+    var promptTone by remember { mutableStateOf("Calm") }
+
     val templates = listOf("auto", "progress", "metric", "clock", "calendar", "list", "actions", "media", "image", "text")
     val sizes = listOf("2x1", "2x2", "4x2", "4x3")
     val colorModes = listOf(
@@ -1234,13 +1279,13 @@ private fun CreateScreen(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                "Update available",
+                                "Latest release available",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = scheme.primary,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                "Widget Studio \${availableUpdate.versionName}",
+                                "v\${availableUpdate.versionName} (Build \${availableUpdate.versionCode})",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = scheme.onSurface
                             )
@@ -1284,8 +1329,23 @@ private fun CreateScreen(
 
         // Live Widget Preview Card — always shown so fresh installs look rich immediately
         item {
-            val previewKind = if (latest != null && template == "auto") latest.kind else if (template == "auto") "progress" else template
-            val previewBadge = if (latest != null) {
+            val currentDraft = draftEdit
+            val activePreview = if (showCustomizer && currentDraft != null) currentDraft else latest
+            val previewKind = if (activePreview != null && (showCustomizer || template == "auto")) {
+                activePreview.kind
+            } else if (template == "auto") {
+                "progress"
+            } else {
+                template
+            }
+            val effectiveColorMode = if (showCustomizer && currentDraft != null) {
+                currentDraft.colorMode
+            } else {
+                colorMode
+            }
+            val previewBadge = if (showCustomizer && currentDraft != null) {
+                "Editing · \${currentDraft.kind} · \${currentDraft.sizePreset}"
+            } else if (latest != null) {
                 "Latest · \${latest.kind} · $sizePreset"
             } else {
                 "Preview · $previewKind · $sizePreset"
@@ -1311,29 +1371,99 @@ private fun CreateScreen(
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(8.dp))
-                        Surface(
-                            onClick = onPin,
-                            shape = RoundedCornerShape(999.dp),
-                            color = scheme.secondaryContainer,
-                            contentColor = scheme.onSecondaryContainer
-                        ) {
-                            Text(
-                                "Add to home screen",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                onClick = {
+                                    if (!showCustomizer) {
+                                        val seedKind = if (latest != null) latest.kind else if (template == "auto") "progress" else template
+                                        draftEdit = latest ?: WidgetDesign(
+                                            url = url.trim(),
+                                            title = prompt.trim().take(36).ifBlank {
+                                                when (seedKind) {
+                                                    "metric" -> "Daily focus"
+                                                    "clock" -> "Morning glance"
+                                                    "calendar" -> "Up next today"
+                                                    "list" -> "Quick checklist"
+                                                    "actions" -> "Quick shortcuts"
+                                                    else -> "Study sprint"
+                                                }
+                                            },
+                                            subtitle = if (seedKind == "progress") "Tap Customize to adjust anytime" else "Clean Material 3 widget",
+                                            buttonLabel = "Open",
+                                            colorMode = colorMode,
+                                            sizePreset = sizePreset,
+                                            kind = seedKind,
+                                            eyebrow = seedKind.replaceFirstChar { it.uppercase() },
+                                            metricValue = "4.2h",
+                                            metricLabel = "Focus today",
+                                            progressPercent = 68,
+                                            items = if (seedKind == "list") listOf("Review notes", "Finish chapter 4", "Prep slides") else emptyList()
+                                        )
+                                        showCustomizer = true
+                                    } else {
+                                        showCustomizer = false
+                                    }
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (showCustomizer) scheme.primary else scheme.surfaceContainerHigh,
+                                contentColor = if (showCustomizer) scheme.onPrimary else scheme.onSurface
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(13.dp))
+                                    Text(
+                                        if (showCustomizer) "Done" else "Customize",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = onPin,
+                                shape = RoundedCornerShape(999.dp),
+                                color = scheme.secondaryContainer,
+                                contentColor = scheme.onSecondaryContainer
+                            ) {
+                                Text(
+                                    "Pin",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
 
                     MiniWidgetCanvas(
-                        latest = latest,
+                        latest = activePreview,
                         draftPrompt = prompt,
                         draftUrl = url,
                         previewKind = previewKind,
-                        colorMode = colorMode
+                        colorMode = effectiveColorMode
                     )
                 }
+            }
+        }
+
+        // Zero-AI On-Device Widget Customizer Card
+        val activeDraft = draftEdit
+        if (showCustomizer && activeDraft != null) {
+            item {
+                CustomizeWidgetCard(
+                    design = activeDraft,
+                    onChange = { draftEdit = it },
+                    onApply = {
+                        val updated = draftEdit ?: activeDraft
+                        onApplyCustomDesign(updated)
+                        onColorModeChange(updated.colorMode)
+                        onSizeChange(updated.sizePreset)
+                        showCustomizer = false
+                    },
+                    onCancel = { showCustomizer = false }
+                )
             }
         }
 
@@ -1391,6 +1521,70 @@ private fun CreateScreen(
                         }
                     }
 
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Quick prompt builder",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium
+                        )
+                        val goals = listOf(
+                            Triple("Track goal", "progress", "Create a customizable progress tracker widget with an editable title, short subtitle, button label, and adjustable progress slider at 65%"),
+                            Triple("Daily glance", "metric", "Create a customizable hero metric widget with an editable number, unit label, status line, and quick action button"),
+                            Triple("Checklist", "list", "Create a customizable checklist widget with 3 short editable task items, a concise title, and calm Material 3 spacing"),
+                            Triple("Quick links", "actions", "Create a customizable shortcut widget with editable button labels and clean high-contrast pills"),
+                            Triple("Highlight", "text", "Create a customizable focus card with an editable eyebrow tag, crisp headline, supporting line, and action verb")
+                        )
+                        val tones = listOf("Calm", "Minimal", "Bold")
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(goals) { (label, kindHint, basePrompt) ->
+                                val selected = promptGoal == label
+                                Surface(
+                                    onClick = {
+                                        promptGoal = label
+                                        onTemplateSelect(kindHint)
+                                        onPromptChange("$basePrompt. Style: $promptTone Material 3 palette.")
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                                    contentColor = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+                                ) {
+                                    Text(
+                                        label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            tones.forEach { tone ->
+                                val active = promptTone == tone
+                                Surface(
+                                    onClick = {
+                                        promptTone = tone
+                                        val g = goals.firstOrNull { it.first == promptGoal }
+                                        if (g != null) {
+                                            onPromptChange("\${g.third}. Style: $tone Material 3 palette.")
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (active) scheme.secondaryContainer else Color.Transparent,
+                                    contentColor = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                                    border = if (active) null else BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f))
+                                ) {
+                                    Text(
+                                        tone,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             "Describe your widget",
@@ -1403,7 +1597,7 @@ private fun CreateScreen(
                             onValueChange = onPromptChange,
                             placeholder = {
                                 Text(
-                                    "Study tracker at 68%, calm daily agenda, quick shortcuts…",
+                                    "Pick a quick builder above or describe a customizable widget…",
                                     fontSize = 13.sp
                                 )
                             },
@@ -1662,13 +1856,18 @@ private fun MiniWidgetCanvas(
             }
         }
     val eyebrowText = latest?.eyebrow?.ifBlank { null } ?: previewKind.replaceFirstChar { it.uppercase() }
-    val progressPct = if (latest != null && latest.progressPercent > 0) latest.progressPercent else 68
+    val progressPct = latest?.progressPercent ?: 68
     val metricValueText = latest?.metricValue?.ifBlank { null } ?: "4.2h"
     val metricLabelText = latest?.metricLabel?.ifBlank { null } ?: "Focus today"
     val buttonLabelText = latest?.buttonLabel?.ifBlank { null } ?: "Open"
+    val cornerDp = when (latest?.cornerStyle) {
+        "rounded" -> 28.dp
+        "compact" -> 14.dp
+        else -> 22.dp
+    }
 
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(cornerDp),
         color = bgColor,
         contentColor = fgColor,
         border = BorderStroke(1.dp, fgColor.copy(alpha = 0.08f)),
@@ -1999,11 +2198,258 @@ private fun SettingsIconBadge(icon: ImageVector) {
 }
 
 @Composable
+private fun CustomizeWidgetCard(
+    design: WidgetDesign,
+    onChange: (WidgetDesign) -> Unit,
+    onApply: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val fieldColors = TextFieldDefaults.colors(
+        focusedContainerColor = scheme.surfaceContainerHigh,
+        unfocusedContainerColor = scheme.surfaceContainerHigh,
+        focusedIndicatorColor = Color.Transparent,
+        unfocusedIndicatorColor = Color.Transparent,
+        focusedTextColor = scheme.onSurface,
+        unfocusedTextColor = scheme.onSurface
+    )
+    val swatches = listOf(
+        Triple("Sage", "#1C2521", "#A5D0BC") to "#EAF2EE",
+        Triple("Fjord", "#1B2133", "#A9BAFA") to "#E8EDFB",
+        Triple("Clay", "#2A1F1C", "#E8AE96") to "#F6ECE8",
+        Triple("Sunlit", "#F4F1EC", "#3B6352") to "#1C1A17",
+        Triple("Amber", "#262116", "#EBC475") to "#F7F1E2",
+        Triple("Ink", "#16181D", "#C8CEDC") to "#EEF1F6"
+    )
+    val corners = listOf("system" to "System", "rounded" to "Soft", "compact" to "Tight")
+
+    StudioCard {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.Tune, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(18.dp))
+                    Text("Customize without AI", style = MaterialTheme.typography.titleMedium)
+                }
+                Text("Instant edit", style = MaterialTheme.typography.labelSmall, color = scheme.primary, fontWeight = FontWeight.SemiBold)
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                TextField(
+                    value = design.eyebrow,
+                    onValueChange = { onChange(design.copy(eyebrow = it.take(28))) },
+                    label = { Text("Eyebrow", fontSize = 11.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.weight(1f)
+                )
+                TextField(
+                    value = design.buttonLabel,
+                    onValueChange = { onChange(design.copy(buttonLabel = it.take(18))) },
+                    label = { Text("Button", fontSize = 11.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            TextField(
+                value = design.title,
+                onValueChange = { onChange(design.copy(title = it.take(46))) },
+                label = { Text("Title", fontSize = 11.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            TextField(
+                value = design.subtitle,
+                onValueChange = { onChange(design.copy(subtitle = it.take(96))) },
+                label = { Text("Subtitle", fontSize = 11.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (design.kind == "progress") {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Progress", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                        Text("\${design.progressPercent}%", style = MaterialTheme.typography.labelSmall, color = scheme.primary, fontWeight = FontWeight.Bold)
+                    }
+                    Slider(
+                        value = design.progressPercent.toFloat(),
+                        onValueChange = { onChange(design.copy(progressPercent = it.toInt().coerceIn(0, 100))) },
+                        valueRange = 0f..100f
+                    )
+                }
+            }
+
+            if (design.kind == "metric") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    TextField(
+                        value = design.metricValue,
+                        onValueChange = { onChange(design.copy(metricValue = it.take(16))) },
+                        label = { Text("Value", fontSize = 11.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = fieldColors,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextField(
+                        value = design.metricLabel,
+                        onValueChange = { onChange(design.copy(metricLabel = it.take(42))) },
+                        label = { Text("Unit label", fontSize = 11.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = fieldColors,
+                        modifier = Modifier.weight(1.3f)
+                    )
+                }
+            }
+
+            if (design.kind == "list") {
+                TextField(
+                    value = design.items.joinToString("\\n"),
+                    onValueChange = { raw ->
+                        val parsed = raw.split("\\n").map { it.trim().take(70) }.filter { it.isNotBlank() }.take(5)
+                        onChange(design.copy(items = parsed))
+                    },
+                    label = { Text("Items (one per line)", fontSize = 11.sp) },
+                    minLines = 2,
+                    maxLines = 4,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Corners", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(scheme.surfaceContainerHigh)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    corners.forEach { (id, label) ->
+                        val active = design.cornerStyle == id
+                        Surface(
+                            onClick = { onChange(design.copy(cornerStyle = id)) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) scheme.secondaryContainer else Color.Transparent,
+                            contentColor = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Color presets", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        val isDyn = design.colorMode == WidgetDesign.COLOR_DYNAMIC
+                        Surface(
+                            onClick = { onChange(design.copy(colorMode = WidgetDesign.COLOR_DYNAMIC)) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isDyn) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                            contentColor = if (isDyn) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+                        ) {
+                            Text(
+                                "Dynamic",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                    items(swatches) { (triple, fgHex) ->
+                        val (name, bgHex, accentHex) = triple
+                        val selected = design.colorMode == WidgetDesign.COLOR_CUSTOM && design.backgroundColor.equals(bgHex, ignoreCase = true)
+                        Surface(
+                            onClick = {
+                                onChange(
+                                    design.copy(
+                                        colorMode = WidgetDesign.COLOR_CUSTOM,
+                                        backgroundColor = bgHex,
+                                        textColor = fgHex,
+                                        accentColor = accentHex
+                                    )
+                                )
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                            border = if (selected) BorderStroke(1.5.dp, scheme.primary) else null
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(android.graphics.Color.parseColor(accentHex)))
+                                )
+                                Text(name, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                FilledTonalButton(
+                    onClick = onCancel,
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = scheme.surfaceContainerHigh,
+                        contentColor = scheme.onSurface
+                    ),
+                    modifier = Modifier.weight(0.85f).height(44.dp)
+                ) { Text("Cancel", fontWeight = FontWeight.SemiBold) }
+                Button(
+                    onClick = onApply,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.weight(1.3f).height(44.dp)
+                ) { Text("Save & apply", fontWeight = FontWeight.SemiBold) }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SettingsScreen(
     padding: PaddingValues,
     hasSavedKey: Boolean,
     activeModel: String,
     installedVersionLabel: String,
+    latestBuildInfo: LatestBuildInfo?,
+    isCheckingBuild: Boolean,
+    isUpdating: Boolean,
+    onCheckLatestBuild: () -> Unit,
+    onInstallUpdate: (AppUpdate) -> Unit,
     connectionState: ConnectionResult?,
     isTestingConnection: Boolean,
     dynamicColor: Boolean,
@@ -2183,7 +2629,7 @@ private fun SettingsScreen(
             StudioCard {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -2191,20 +2637,88 @@ private fun SettingsScreen(
                     ) {
                         SettingsIconBadge(Icons.Rounded.Info)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("This build & updates", style = MaterialTheme.typography.titleMedium)
+                            Text("Latest build & updates", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                installedVersionLabel,
+                                "Installed: $installedVersionLabel",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = scheme.primary,
-                                fontWeight = FontWeight.SemiBold
+                                color = scheme.onSurfaceVariant
                             )
                         }
                     }
-                    Text(
-                        "Checks liveshine/Widgets releases every 15 minutes and verifies the SHA-256 checksum before launching the Android installer.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant
-                    )
+                    val info = latestBuildInfo
+                    val latestError = info?.error
+                    val latestUpdate = info?.update
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = scheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = when {
+                                    info == null -> "Latest release: checking…"
+                                    latestError != null -> "Latest release: unavailable"
+                                    info.latestName != null -> "Latest release: v\${info.latestName} (Build \${info.latestCode ?: "?"})"
+                                    else -> "Latest release: unknown"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface
+                            )
+                            Text(
+                                text = when {
+                                    info == null -> "Fetching from liveshine/Widgets…"
+                                    latestError != null -> latestError
+                                    info.isUpdateAvailable -> "Newer build available\${info.publishedDate?.let { " · $it" } ?: ""}"
+                                    info.isUpToDate -> "You are up to date\${info.publishedDate?.let { " · $it" } ?: ""}"
+                                    else -> "Installed build is newer than the latest release."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = when {
+                                    info?.isUpdateAvailable == true -> scheme.primary
+                                    latestError != null -> scheme.error
+                                    else -> scheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        FilledTonalButton(
+                            onClick = onCheckLatestBuild,
+                            enabled = !isCheckingBuild && !isUpdating,
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = scheme.secondaryContainer,
+                                contentColor = scheme.onSecondaryContainer
+                            ),
+                            modifier = Modifier.weight(1f).height(44.dp)
+                        ) {
+                            if (isCheckingBuild) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Check latest", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        if (latestUpdate != null && info?.isUpdateAvailable == true) {
+                            Button(
+                                onClick = { onInstallUpdate(latestUpdate) },
+                                enabled = !isUpdating,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.weight(1f).height(44.dp)
+                            ) {
+                                if (isUpdating) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = scheme.onPrimary)
+                                } else {
+                                    Text("Install latest", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -127,9 +127,10 @@ const WIDGET_RESPONSE_SCHEMA = {
 };
 
 const SYSTEM_INSTRUCTION = `You are a senior Android Material 3 and Jetpack Glance widget designer.
-Design calm, refined, glanceable home-screen widgets that look genuinely crafted for Android 15 / Material You.
+Design calm, refined, glanceable, AND EASILY CUSTOMIZABLE home-screen widgets that look genuinely crafted for Android 15 / Material You.
 
 Design & Aesthetic Principles:
+- Modular editable design: populate eyebrow, title, subtitle, buttonLabel, and template-specific slots (progressPercent, metricValue, metricLabel, items) cleanly and independently so the user can edit any word, number, item, or color manually later without calling AI again.
 - Concise hierarchy: every word earns its space. Titles fit cleanly in 1-2 lines; subtitles stay calm and informative.
 - Use human, natural casing (Sentence case or Title Case) — avoid shouting ALL CAPS labels everywhere.
 - Never fabricate live data, fake times, fake weather, fake battery, fake metrics, or made-up URLs.
@@ -139,7 +140,8 @@ Design & Aesthetic Principles:
 - For actions: copy URLs EXACTLY from the provided Source URL or URLs typed inside the user instruction. Never invent URLs.
 - Color harmony (for AI Palette mode and fallback): craft calm, tasteful Material 3 tonal surfaces (e.g. deep forest slate #1C2521 with soft sage #A7D4BD, warm espresso #261E1A with clay #E6A98F, twilight slate #1A1F2B with periwinkle #A8B6F0, or crisp sunlit alabaster #F4F1EC with deep ink #1C1A17 and terracotta #9F4C34). Never use generic #000000 + neon lime (#D8F500) unless the user specifically asks for it.
 - Guarantee WCAG AA contrast: textColor >= 4.5:1 against backgroundColor, accentColor >= 3.0:1 against backgroundColor.
-- buttonLabel should be a crisp human verb ("Resume", "Listen", "Read", "Open", "Check in") rather than generic "CLICK HERE".`;
+- buttonLabel should be a crisp human verb ("Resume", "Listen", "Read", "Open", "Check in") rather than generic "CLICK HERE".
+- designNotes should mention one quick tweak the user can make manually (e.g. progress slider, color preset, or list items).`;
 
 function isPrivateOrBlockedIp(ip: string): boolean {
   const normalized = ip.toLowerCase();

@@ -15,6 +15,20 @@ data class AppUpdate(
     val sha256: String?
 )
 
+data class LatestBuildInfo(
+    val installedCode: Long,
+    val installedName: String,
+    val latestCode: Long?,
+    val latestName: String?,
+    val publishedDate: String?,
+    val update: AppUpdate?,
+    val error: String? = null
+) {
+    val isUpdateAvailable: Boolean get() = latestCode != null && latestCode > installedCode
+    val isUpToDate: Boolean get() = latestCode != null && latestCode == installedCode
+    val isInstalledNewer: Boolean get() = latestCode != null && latestCode < installedCode
+}
+
 object AppUpdateChecker {
     private const val LATEST_API =
         "https://api.github.com/repos/liveshine/Widgets/releases/latest"
@@ -30,12 +44,13 @@ object AppUpdateChecker {
         }
     }
 
-    fun findUpdate(context: Context): AppUpdate? {
-        val installed = try {
+    fun fetchLatestBuild(context: Context): LatestBuildInfo {
+        val (installedCode, installedName) = try {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+            val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+            code to (info.versionName ?: "0.3.0")
         } catch (_: Exception) {
-            return null
+            0L to "0.3.0"
         }
 
         val conn = URL(LATEST_API).openConnection() as HttpURLConnection
@@ -45,35 +60,84 @@ object AppUpdateChecker {
             conn.readTimeout = 10_000
             conn.setRequestProperty("Accept", "application/vnd.github+json")
             conn.setRequestProperty("User-Agent", "WidgetStudio-Updater")
-            if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
+            val status = conn.responseCode
+            if (status != HttpURLConnection.HTTP_OK) {
+                return LatestBuildInfo(
+                    installedCode = installedCode,
+                    installedName = installedName,
+                    latestCode = null,
+                    latestName = null,
+                    publishedDate = null,
+                    update = null,
+                    error = "Could not check latest release (HTTP $status)."
+                )
+            }
             val release = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-            if (release.optBoolean("draft") || release.optBoolean("prerelease")) return null
+            if (release.optBoolean("draft") || release.optBoolean("prerelease")) {
+                return LatestBuildInfo(
+                    installedCode = installedCode,
+                    installedName = installedName,
+                    latestCode = null,
+                    latestName = null,
+                    publishedDate = null,
+                    update = null,
+                    error = "No stable release published yet."
+                )
+            }
             val body = release.optString("body")
             val code = Regex("(?m)^VERSION_CODE=(\\d+)\\s*$").find(body)?.groupValues?.getOrNull(1)?.toLongOrNull()
-                ?: return null
-            if (code <= installed) return null
             val name = Regex("(?m)^VERSION_NAME=([^\\r\\n]+)").find(body)?.groupValues?.getOrNull(1)?.trim()
-                ?: release.optString("name", "Update")
+                ?: release.optString("name", "Latest")
             val sha = Regex("(?m)^SHA256=([A-Fa-f0-9]{64})\\s*$").find(body)?.groupValues?.getOrNull(1)?.lowercase()
-            val assets = release.optJSONArray("assets") ?: return null
+            val published = release.optString("published_at").take(10).ifBlank { null }
+            val assets = release.optJSONArray("assets")
             var apkUrl: String? = null
             var fallbackUrl: String? = null
-            for (i in 0 until assets.length()) {
-                val asset = assets.optJSONObject(i) ?: continue
-                val assetName = asset.optString("name")
-                val url = asset.optString("browser_download_url").takeIf { it.startsWith("https://") } ?: continue
-                if (assetName == "widget-studio.apk") {
-                    apkUrl = url
-                    break
-                }
-                if (fallbackUrl == null && assetName.startsWith("widget-studio") && assetName.endsWith(".apk")) {
-                    fallbackUrl = url
+            if (assets != null) {
+                for (i in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(i) ?: continue
+                    val assetName = asset.optString("name")
+                    val url = asset.optString("browser_download_url").takeIf { it.startsWith("https://") } ?: continue
+                    if (assetName == "widget-studio.apk") {
+                        apkUrl = url
+                        break
+                    }
+                    if (fallbackUrl == null && assetName.startsWith("widget-studio") && assetName.endsWith(".apk")) {
+                        fallbackUrl = url
+                    }
                 }
             }
-            (apkUrl ?: fallbackUrl)?.let { AppUpdate(code, name, it, sha) }
+            val latestAppUpdate = if (code != null && (apkUrl != null || fallbackUrl != null)) {
+                AppUpdate(code, name, apkUrl ?: fallbackUrl.orEmpty(), sha)
+            } else {
+                null
+            }
+            LatestBuildInfo(
+                installedCode = installedCode,
+                installedName = installedName,
+                latestCode = code,
+                latestName = name,
+                publishedDate = published,
+                update = latestAppUpdate
+            )
+        } catch (e: Exception) {
+            LatestBuildInfo(
+                installedCode = installedCode,
+                installedName = installedName,
+                latestCode = null,
+                latestName = null,
+                publishedDate = null,
+                update = null,
+                error = e.message ?: "Network error while checking releases."
+            )
         } finally {
             conn.disconnect()
         }
+    }
+
+    fun findUpdate(context: Context): AppUpdate? {
+        val info = fetchLatestBuild(context)
+        return if (info.isUpdateAvailable) info.update else null
     }
 
     fun verifySha256(file: File, expectedHex: String): Boolean {

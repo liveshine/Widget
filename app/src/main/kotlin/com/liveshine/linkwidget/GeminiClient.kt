@@ -120,20 +120,24 @@ object GeminiClient {
 
         val systemInstruction = """
             You are a senior Android Material 3 and Jetpack Glance widget designer.
-            Craft calm, balanced, glanceable home-screen widgets for Android 15 / Material You.
+            Craft calm, balanced, glanceable, AND EASILY CUSTOMIZABLE home-screen widgets for Android 15 / Material You.
             Return ONLY one valid JSON object with keys: kind, eyebrow, title, subtitle, metricValue, metricLabel, progressPercent, items, actions, buttonLabel, backgroundColor, textColor, accentColor, imageUrl, designNotes.
             Rules:
             - kind must be one of: text, image, metric, progress, list, actions, clock, calendar, media.
+            - Modular editable design: populate eyebrow, title, subtitle, and buttonLabel cleanly as independent short slots so the user can edit any word, number, progress percent, list item, or color later in the app without calling AI again.
             - Natural Sentence case or Title Case; avoid shouting ALL CAPS.
             - Crisp hierarchy: titles <= 46 chars, subtitles <= 96 chars, verbs on buttons ("Resume", "Listen", "Open").
             - Never invent live data, fake times, fake weather, or unverified URLs.
             - For clock widgets, leave time out of text fields because Android TextClock renders live time.
+            - For progress widgets, always include a realistic starter progressPercent (0-100) only if implied or requested; otherwise use 0.
             - Action URLs must match the Source URL or URLs written inside the user prompt verbatim.
             - Tonal palette harmony: refined Material 3 surfaces (avoid harsh #000000 + neon lime unless asked).
             - Guarantee WCAG AA contrast: textColor >= 4.5:1 and accentColor >= 3.0:1 vs backgroundColor.
+            - designNotes: one short tip naming which fields (e.g. progress, label, items, colors) the user can customize directly.
         """.trimIndent()
 
         val prompt = """
+            Design a customizable Material 3 Android home-screen widget.
             Template hint: $requestedKind
             Target size: $sizePreset
             Color mode: $colorMode (system theme: ${if (isDarkTheme) "dark" else "light"})
@@ -143,6 +147,7 @@ object GeminiClient {
             Preview image: ${metadata.imageUrl}
             Local image attached: ${if (imageUri.isBlank()) "no" else "yes"}
             User request: ${instruction.take(700)}
+            Keep every field short, cleanly separated, and easy for the user to tweak manually later.
         """.trimIndent()
 
         var useSchema = true

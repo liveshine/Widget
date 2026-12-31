@@ -16,9 +16,11 @@ import {
   MessageSquare,
   Moon,
   Palette,
+  RefreshCw,
   Settings,
   ShieldCheck,
   Signal,
+  SlidersHorizontal,
   Smartphone,
   Sparkles,
   Sun,
@@ -77,6 +79,58 @@ const DOCK_ICONS = [
   { label: 'Camera', Icon: Camera },
 ];
 
+const PROMPT_GOALS: {
+  label: string;
+  kind: TemplateHint;
+  base: string;
+}[] = [
+  {
+    label: 'Track goal',
+    kind: 'progress',
+    base: 'Create a customizable progress tracker widget with an editable title, short subtitle, button label, and adjustable progress slider at 65%',
+  },
+  {
+    label: 'Daily glance',
+    kind: 'metric',
+    base: 'Create a customizable hero metric widget with an editable number, unit label, status line, and quick action button',
+  },
+  {
+    label: 'Checklist',
+    kind: 'list',
+    base: 'Create a customizable checklist widget with 3 short editable task items, a concise title, and calm Material 3 spacing',
+  },
+  {
+    label: 'Quick links',
+    kind: 'actions',
+    base: 'Create a customizable shortcut widget with editable button labels and clean high-contrast pills',
+  },
+  {
+    label: 'Highlight',
+    kind: 'text',
+    base: 'Create a customizable focus card with an editable eyebrow tag, crisp headline, supporting line, and action verb',
+  },
+];
+
+const PROMPT_TONES = ['Calm', 'Minimal', 'Bold'] as const;
+
+const COLOR_PRESETS = [
+  { name: 'Sage', bg: '#1C2521', accent: '#A5D0BC', fg: '#EAF2EE' },
+  { name: 'Fjord', bg: '#1B2133', accent: '#A9BAFA', fg: '#E8EDFB' },
+  { name: 'Clay', bg: '#2A1F1C', accent: '#E8AE96', fg: '#F6ECE8' },
+  { name: 'Sunlit', bg: '#F4F1EC', accent: '#3B6352', fg: '#1C1A17' },
+  { name: 'Amber', bg: '#262116', accent: '#EBC475', fg: '#F7F1E2' },
+  { name: 'Ink', bg: '#16181D', accent: '#C8CEDC', fg: '#EEF1F6' },
+];
+
+interface LatestBuildSnapshot {
+  latestName: string | null;
+  latestCode: number | null;
+  publishedDate: string | null;
+  error: string | null;
+}
+
+const INSTALLED_BUILD_LABEL = 'v0.3.14-preview (Build 14)';
+
 const SAMPLE_COVER = '/src/assets/images/media_ambient_cover_1798698781411.jpg';
 
 export function AndroidAppPreview({
@@ -103,13 +157,21 @@ export function AndroidAppPreview({
   const [urlInput, setUrlInput] = useState(design.url);
   const [promptInput, setPromptInput] = useState('');
   const [templateHint, setTemplateHint] = useState<TemplateHint>('auto');
+  const [promptGoal, setPromptGoal] = useState<string | null>(null);
+  const [promptTone, setPromptTone] = useState<(typeof PROMPT_TONES)[number]>('Calm');
   const [fetchingMeta, setFetchingMeta] = useState(false);
   const [generating, setGenerating] = useState(false);
+
+  // Zero-AI inline widget customizer state mirroring MainActivity.kt CustomizeWidgetCard
+  const [showCustomizer, setShowCustomizer] = useState(false);
+  const [draftEdit, setDraftEdit] = useState<WidgetDesign | null>(null);
 
   // In-app GitHub Release updater preview state
   const [showUpdateCard, setShowUpdateCard] = useState(true);
   const [simulatingUpdate, setSimulatingUpdate] = useState(false);
   const [updateStatusNote, setUpdateStatusNote] = useState<string | null>(null);
+  const [checkingLatest, setCheckingLatest] = useState(false);
+  const [latestBuild, setLatestBuild] = useState<LatestBuildSnapshot | null>(null);
 
   // Phone-internal M3 Snackbar message
   const [phoneSnackbar, setPhoneSnackbar] = useState<string | null>(null);
@@ -247,6 +309,76 @@ export function AndroidAppPreview({
     }, 1100);
   };
 
+  const handleCheckLatestBuild = async () => {
+    setCheckingLatest(true);
+    try {
+      const resp = await fetch('https://api.github.com/repos/liveshine/Widgets/releases/latest', {
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      if (!resp.ok) {
+        setLatestBuild({
+          latestName: null,
+          latestCode: null,
+          publishedDate: null,
+          error: `Could not check latest release (HTTP ${resp.status}).`,
+        });
+        showPhoneToast(`Release check failed (HTTP ${resp.status}).`);
+        return;
+      }
+      const release = await resp.json();
+      const body = String(release.body ?? '');
+      const codeMatch = body.match(/^VERSION_CODE=(\d+)\s*$/m);
+      const nameMatch = body.match(/^VERSION_NAME=([^\r\n]+)/m);
+      const code = codeMatch ? Number(codeMatch[1]) : null;
+      const name = nameMatch ? nameMatch[1].trim() : String(release.name || 'Latest');
+      const publishedDate = release.published_at ? String(release.published_at).slice(0, 10) : null;
+      setLatestBuild({ latestName: name, latestCode: code, publishedDate, error: null });
+      showPhoneToast(`Latest release: v${name}${code ? ` (Build ${code})` : ''}`);
+    } catch {
+      setLatestBuild({
+        latestName: null,
+        latestCode: null,
+        publishedDate: null,
+        error: 'Network error while checking releases.',
+      });
+      showPhoneToast('Could not reach GitHub Releases.');
+    } finally {
+      setCheckingLatest(false);
+    }
+  };
+
+  const handleToggleCustomizer = () => {
+    if (!showCustomizer) {
+      setDraftEdit({ ...design, items: [...design.items] });
+      setShowCustomizer(true);
+    } else {
+      setShowCustomizer(false);
+      setDraftEdit(null);
+    }
+  };
+
+  const handleApplyDraft = () => {
+    if (!draftEdit) return;
+    onUpdateDesign({
+      eyebrow: draftEdit.eyebrow,
+      buttonLabel: draftEdit.buttonLabel,
+      title: draftEdit.title,
+      subtitle: draftEdit.subtitle,
+      progressPercent: draftEdit.progressPercent,
+      metricValue: draftEdit.metricValue,
+      metricLabel: draftEdit.metricLabel,
+      items: draftEdit.items,
+      cornerStyle: draftEdit.cornerStyle,
+      colorMode: draftEdit.colorMode,
+      backgroundColor: draftEdit.backgroundColor,
+      textColor: draftEdit.textColor,
+      accentColor: draftEdit.accentColor,
+    });
+    setShowCustomizer(false);
+    setDraftEdit(null);
+    showPhoneToast(`Saved changes to ${draftEdit.title || design.title}`);
+  };
+
   const handleCycleImage = () => {
     if (design.imageUrl) {
       onUpdateDesign({ imageUrl: '' });
@@ -258,6 +390,7 @@ export function AndroidAppPreview({
   };
 
   const hasCover = Boolean(design.imageUrl);
+  const activePreviewDesign = showCustomizer && draftEdit ? draftEdit : design;
 
   return (
     <section className="mx-auto max-w-[1220px] px-4 py-6 sm:px-6 lg:py-8">
@@ -375,13 +508,15 @@ export function AndroidAppPreview({
                               className="text-[10px] font-semibold"
                               style={{ color: scheme.primary }}
                             >
-                              Update available
+                              Latest release available
                             </div>
                             <div
                               className="mt-0.5 text-[15px] font-semibold"
                               style={{ color: scheme.onSurface }}
                             >
-                              Widget Studio 0.3.14
+                              {latestBuild?.latestName
+                                ? `v${latestBuild.latestName}${latestBuild.latestCode ? ` (Build ${latestBuild.latestCode})` : ''}`
+                                : 'v0.3.51 (Build 51)'}
                             </div>
                             {updateStatusNote && (
                               <p
@@ -434,22 +569,420 @@ export function AndroidAppPreview({
                               className="truncate text-[10px] font-semibold"
                               style={{ color: scheme.primary }}
                             >
-                              Latest · {design.kind} · {design.sizePreset}
+                              {showCustomizer && draftEdit
+                                ? `Editing · ${draftEdit.kind} · ${draftEdit.sizePreset}`
+                                : `Latest · ${design.kind} · ${design.sizePreset}`}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => setPhoneMode('home')}
-                              className="whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold transition-opacity hover:opacity-90"
-                              style={{
-                                backgroundColor: scheme.secondaryContainer,
-                                color: scheme.onSecondaryContainer,
-                              }}
-                            >
-                              Add to home screen
-                            </button>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                data-testid="apk-customize-toggle"
+                                onClick={handleToggleCustomizer}
+                                className="inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold transition-opacity hover:opacity-90"
+                                style={{
+                                  backgroundColor: showCustomizer
+                                    ? scheme.primary
+                                    : scheme.surfaceHigh,
+                                  color: showCustomizer ? scheme.onPrimary : scheme.onSurface,
+                                }}
+                              >
+                                <SlidersHorizontal className="h-2.5 w-2.5" aria-hidden="true" />
+                                {showCustomizer ? 'Done' : 'Customize'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPhoneMode('home')}
+                                className="whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold transition-opacity hover:opacity-90"
+                                style={{
+                                  backgroundColor: scheme.secondaryContainer,
+                                  color: scheme.onSecondaryContainer,
+                                }}
+                              >
+                                Pin
+                              </button>
+                            </div>
                           </div>
-                          <WidgetRenderer design={design} scheme={scheme} compactPreview />
+                          <WidgetRenderer
+                            design={activePreviewDesign}
+                            scheme={scheme}
+                            compactPreview
+                          />
                         </div>
+
+                        {/* Zero-AI On-Device Widget Customizer Card */}
+                        {showCustomizer && draftEdit && (
+                          <div
+                            data-testid="apk-customize-card"
+                            className="flex flex-col gap-2.5 rounded-3xl p-3.5"
+                            style={{
+                              backgroundColor: scheme.surfaceLow,
+                              border: `1px solid ${scheme.outlineVariant}6B`,
+                            }}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5">
+                                <SlidersHorizontal
+                                  className="h-3.5 w-3.5"
+                                  style={{ color: scheme.primary }}
+                                  aria-hidden="true"
+                                />
+                                <span
+                                  className="text-[12px] font-semibold"
+                                  style={{ color: scheme.onSurface }}
+                                >
+                                  Customize without AI
+                                </span>
+                              </div>
+                              <span
+                                className="text-[10px] font-semibold"
+                                style={{ color: scheme.primary }}
+                              >
+                                Instant edit
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2">
+                              <label className="flex flex-col gap-1">
+                                <span
+                                  className="text-[10px] font-medium"
+                                  style={{ color: scheme.onSurfaceVariant }}
+                                >
+                                  Eyebrow
+                                </span>
+                                <input
+                                  type="text"
+                                  value={draftEdit.eyebrow}
+                                  onChange={(e) =>
+                                    setDraftEdit({
+                                      ...draftEdit,
+                                      eyebrow: e.target.value.slice(0, 28),
+                                    })
+                                  }
+                                  className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                  style={{
+                                    backgroundColor: scheme.surfaceHigh,
+                                    color: scheme.onSurface,
+                                  }}
+                                />
+                              </label>
+                              <label className="flex flex-col gap-1">
+                                <span
+                                  className="text-[10px] font-medium"
+                                  style={{ color: scheme.onSurfaceVariant }}
+                                >
+                                  Button
+                                </span>
+                                <input
+                                  type="text"
+                                  value={draftEdit.buttonLabel}
+                                  onChange={(e) =>
+                                    setDraftEdit({
+                                      ...draftEdit,
+                                      buttonLabel: e.target.value.slice(0, 18),
+                                    })
+                                  }
+                                  className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                  style={{
+                                    backgroundColor: scheme.surfaceHigh,
+                                    color: scheme.onSurface,
+                                  }}
+                                />
+                              </label>
+                            </div>
+
+                            <label className="flex flex-col gap-1">
+                              <span
+                                className="text-[10px] font-medium"
+                                style={{ color: scheme.onSurfaceVariant }}
+                              >
+                                Title
+                              </span>
+                              <input
+                                type="text"
+                                data-testid="apk-customize-title"
+                                value={draftEdit.title}
+                                onChange={(e) =>
+                                  setDraftEdit({
+                                    ...draftEdit,
+                                    title: e.target.value.slice(0, 46),
+                                  })
+                                }
+                                className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                style={{
+                                  backgroundColor: scheme.surfaceHigh,
+                                  color: scheme.onSurface,
+                                }}
+                              />
+                            </label>
+
+                            <label className="flex flex-col gap-1">
+                              <span
+                                className="text-[10px] font-medium"
+                                style={{ color: scheme.onSurfaceVariant }}
+                              >
+                                Subtitle
+                              </span>
+                              <input
+                                type="text"
+                                value={draftEdit.subtitle}
+                                onChange={(e) =>
+                                  setDraftEdit({
+                                    ...draftEdit,
+                                    subtitle: e.target.value.slice(0, 96),
+                                  })
+                                }
+                                className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                style={{
+                                  backgroundColor: scheme.surfaceHigh,
+                                  color: scheme.onSurface,
+                                }}
+                              />
+                            </label>
+
+                            {draftEdit.kind === 'progress' && (
+                              <div className="flex flex-col gap-1">
+                                <div className="flex items-center justify-between text-[10px]">
+                                  <span style={{ color: scheme.onSurfaceVariant }}>Progress</span>
+                                  <span
+                                    className="font-semibold tabular-nums"
+                                    style={{ color: scheme.primary }}
+                                  >
+                                    {draftEdit.progressPercent}%
+                                  </span>
+                                </div>
+                                <input
+                                  type="range"
+                                  data-testid="apk-customize-progress"
+                                  min={0}
+                                  max={100}
+                                  value={draftEdit.progressPercent}
+                                  onChange={(e) =>
+                                    setDraftEdit({
+                                      ...draftEdit,
+                                      progressPercent: Number(e.target.value),
+                                    })
+                                  }
+                                  className="w-full"
+                                  style={{ accentColor: scheme.primary }}
+                                />
+                              </div>
+                            )}
+
+                            {draftEdit.kind === 'metric' && (
+                              <div className="grid grid-cols-2 gap-2">
+                                <label className="flex flex-col gap-1">
+                                  <span
+                                    className="text-[10px] font-medium"
+                                    style={{ color: scheme.onSurfaceVariant }}
+                                  >
+                                    Value
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={draftEdit.metricValue}
+                                    onChange={(e) =>
+                                      setDraftEdit({
+                                        ...draftEdit,
+                                        metricValue: e.target.value.slice(0, 16),
+                                      })
+                                    }
+                                    className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                    style={{
+                                      backgroundColor: scheme.surfaceHigh,
+                                      color: scheme.onSurface,
+                                    }}
+                                  />
+                                </label>
+                                <label className="flex flex-col gap-1">
+                                  <span
+                                    className="text-[10px] font-medium"
+                                    style={{ color: scheme.onSurfaceVariant }}
+                                  >
+                                    Unit label
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={draftEdit.metricLabel}
+                                    onChange={(e) =>
+                                      setDraftEdit({
+                                        ...draftEdit,
+                                        metricLabel: e.target.value.slice(0, 42),
+                                      })
+                                    }
+                                    className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                    style={{
+                                      backgroundColor: scheme.surfaceHigh,
+                                      color: scheme.onSurface,
+                                    }}
+                                  />
+                                </label>
+                              </div>
+                            )}
+
+                            {draftEdit.kind === 'list' && (
+                              <label className="flex flex-col gap-1">
+                                <span
+                                  className="text-[10px] font-medium"
+                                  style={{ color: scheme.onSurfaceVariant }}
+                                >
+                                  Items (one per line)
+                                </span>
+                                <textarea
+                                  rows={3}
+                                  value={draftEdit.items.join('\n')}
+                                  onChange={(e) =>
+                                    setDraftEdit({
+                                      ...draftEdit,
+                                      items: e.target.value
+                                        .split('\n')
+                                        .map((line) => line.trim().slice(0, 70))
+                                        .filter(Boolean)
+                                        .slice(0, 5),
+                                    })
+                                  }
+                                  className="resize-none rounded-xl px-2.5 py-2 text-[11px] outline-none"
+                                  style={{
+                                    backgroundColor: scheme.surfaceHigh,
+                                    color: scheme.onSurface,
+                                  }}
+                                />
+                              </label>
+                            )}
+
+                            <div className="flex flex-col gap-1">
+                              <span
+                                className="text-[10px] font-medium"
+                                style={{ color: scheme.onSurfaceVariant }}
+                              >
+                                Corners
+                              </span>
+                              <div
+                                className="grid grid-cols-3 gap-1 rounded-full p-1"
+                                style={{ backgroundColor: scheme.surfaceHigh }}
+                              >
+                                {CORNER_STYLES.map((c) => {
+                                  const active = draftEdit.cornerStyle === c.id;
+                                  return (
+                                    <button
+                                      key={c.id}
+                                      type="button"
+                                      onClick={() =>
+                                        setDraftEdit({ ...draftEdit, cornerStyle: c.id })
+                                      }
+                                      className="rounded-full py-1 text-[10px] font-semibold transition-colors"
+                                      style={{
+                                        backgroundColor: active
+                                          ? scheme.secondaryContainer
+                                          : 'transparent',
+                                        color: active
+                                          ? scheme.onSecondaryContainer
+                                          : scheme.onSurfaceVariant,
+                                      }}
+                                    >
+                                      {c.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-col gap-1">
+                              <span
+                                className="text-[10px] font-medium"
+                                style={{ color: scheme.onSurfaceVariant }}
+                              >
+                                Color presets
+                              </span>
+                              <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDraftEdit({ ...draftEdit, colorMode: 'dynamic' })
+                                  }
+                                  className="shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold"
+                                  style={{
+                                    backgroundColor:
+                                      draftEdit.colorMode === 'dynamic'
+                                        ? scheme.primaryContainer
+                                        : scheme.surfaceHigh,
+                                    color:
+                                      draftEdit.colorMode === 'dynamic'
+                                        ? scheme.onPrimaryContainer
+                                        : scheme.onSurfaceVariant,
+                                  }}
+                                >
+                                  Dynamic
+                                </button>
+                                {COLOR_PRESETS.map((preset) => {
+                                  const active =
+                                    draftEdit.colorMode === 'custom' &&
+                                    draftEdit.backgroundColor.toLowerCase() ===
+                                      preset.bg.toLowerCase();
+                                  return (
+                                    <button
+                                      key={preset.name}
+                                      type="button"
+                                      onClick={() =>
+                                        setDraftEdit({
+                                          ...draftEdit,
+                                          colorMode: 'custom',
+                                          backgroundColor: preset.bg,
+                                          textColor: preset.fg,
+                                          accentColor: preset.accent,
+                                        })
+                                      }
+                                      className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold"
+                                      style={{
+                                        backgroundColor: active
+                                          ? scheme.secondaryContainer
+                                          : scheme.surfaceHigh,
+                                        color: scheme.onSurface,
+                                        border: active
+                                          ? `1px solid ${scheme.primary}`
+                                          : '1px solid transparent',
+                                      }}
+                                    >
+                                      <span
+                                        className="h-2.5 w-2.5 rounded-full"
+                                        style={{ backgroundColor: preset.accent }}
+                                      />
+                                      {preset.name}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowCustomizer(false);
+                                  setDraftEdit(null);
+                                }}
+                                className="inline-flex h-9 flex-[0.85] items-center justify-center rounded-full text-[11px] font-semibold"
+                                style={{
+                                  backgroundColor: scheme.surfaceHigh,
+                                  color: scheme.onSurface,
+                                }}
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                data-testid="apk-customize-save"
+                                onClick={handleApplyDraft}
+                                className="inline-flex h-9 flex-[1.3] items-center justify-center rounded-full text-[11px] font-semibold"
+                                style={{
+                                  backgroundColor: scheme.primary,
+                                  color: scheme.onPrimary,
+                                }}
+                              >
+                                Save &amp; apply
+                              </button>
+                            </div>
+                          </div>
+                        )}
 
                         {/* Tonal Composer Card (Link + Fetch + Prompt) */}
                         <div
@@ -503,6 +1036,79 @@ export function AndroidAppPreview({
                           </div>
 
                           <div className="flex flex-col gap-1.5">
+                            <span
+                              className="text-[11px] font-medium"
+                              style={{ color: scheme.onSurfaceVariant }}
+                            >
+                              Quick prompt builder
+                            </span>
+                            <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
+                              {PROMPT_GOALS.map((goal) => {
+                                const selected = promptGoal === goal.label;
+                                return (
+                                  <button
+                                    key={goal.label}
+                                    type="button"
+                                    data-testid={`apk-goal-${goal.kind}`}
+                                    onClick={() => {
+                                      setPromptGoal(goal.label);
+                                      setTemplateHint(goal.kind);
+                                      setPromptInput(
+                                        `${goal.base}. Style: ${promptTone} Material 3 palette.`
+                                      );
+                                    }}
+                                    className="shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-[10px] font-semibold transition-colors"
+                                    style={{
+                                      backgroundColor: selected
+                                        ? scheme.primaryContainer
+                                        : scheme.surfaceHigh,
+                                      color: selected
+                                        ? scheme.onPrimaryContainer
+                                        : scheme.onSurfaceVariant,
+                                    }}
+                                  >
+                                    {goal.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              {PROMPT_TONES.map((tone) => {
+                                const active = promptTone === tone;
+                                return (
+                                  <button
+                                    key={tone}
+                                    type="button"
+                                    onClick={() => {
+                                      setPromptTone(tone);
+                                      const g = PROMPT_GOALS.find((x) => x.label === promptGoal);
+                                      if (g) {
+                                        setPromptInput(
+                                          `${g.base}. Style: ${tone} Material 3 palette.`
+                                        );
+                                      }
+                                    }}
+                                    className="rounded-full px-2.5 py-0.5 text-[10px] font-medium transition-colors"
+                                    style={{
+                                      backgroundColor: active
+                                        ? scheme.secondaryContainer
+                                        : 'transparent',
+                                      color: active
+                                        ? scheme.onSecondaryContainer
+                                        : scheme.onSurfaceVariant,
+                                      border: active
+                                        ? '1px solid transparent'
+                                        : `1px solid ${scheme.outlineVariant}88`,
+                                    }}
+                                  >
+                                    {tone}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-col gap-1.5">
                             <label
                               htmlFor="apk-prompt"
                               className="text-[11px] font-medium"
@@ -512,7 +1118,7 @@ export function AndroidAppPreview({
                             </label>
                             <textarea
                               id="apk-prompt"
-                              rows={2}
+                              rows={3}
                               value={promptInput}
                               onChange={(e) => setPromptInput(e.target.value)}
                               placeholder="Study tracker at 68%, calm daily agenda, quick shortcuts…"
@@ -918,6 +1524,7 @@ export function AndroidAppPreview({
                         </div>
 
                         <div
+                          data-testid="apk-latest-build-card"
                           className="rounded-3xl p-4"
                           style={{
                             backgroundColor: scheme.surfaceLow,
@@ -939,39 +1546,81 @@ export function AndroidAppPreview({
                                 className="text-[13px] font-semibold"
                                 style={{ color: scheme.onSurface }}
                               >
-                                This build &amp; updates
+                                Latest build &amp; updates
                               </div>
                               <div
-                                className="text-[11px] font-semibold"
-                                style={{ color: scheme.primary }}
+                                className="truncate text-[11px]"
+                                style={{ color: scheme.onSurfaceVariant }}
                               >
-                                Unique tag per build (v0.3.run-sha-date)
+                                Installed: {INSTALLED_BUILD_LABEL}
                               </div>
                             </div>
                           </div>
-                          <p
-                            className="mt-2 text-[11px] leading-relaxed"
-                            style={{ color: scheme.onSurfaceVariant }}
+                          <div
+                            className="mt-2.5 rounded-2xl px-3 py-2.5"
+                            style={{ backgroundColor: scheme.surfaceHigh }}
                           >
-                            Polls <span className="font-mono">liveshine/Widgets</span> releases
-                            every 15 minutes and verifies the SHA-256 checksum before launching the
-                            Android installer.
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShowUpdateCard(true);
-                              setUpdateStatusNote(null);
-                              setApkTab('create');
-                            }}
-                            className="mt-2.5 inline-flex h-8 items-center rounded-full px-3.5 text-[11px] font-semibold"
-                            style={{
-                              backgroundColor: scheme.secondaryContainer,
-                              color: scheme.onSecondaryContainer,
-                            }}
-                          >
-                            Check preview update card
-                          </button>
+                            <div
+                              className="text-[11px] font-semibold"
+                              style={{ color: scheme.onSurface }}
+                            >
+                              {!latestBuild
+                                ? 'Latest release: tap Check latest'
+                                : latestBuild.error
+                                  ? 'Latest release: unavailable'
+                                  : `Latest release: v${latestBuild.latestName}${latestBuild.latestCode ? ` (Build ${latestBuild.latestCode})` : ''}`}
+                            </div>
+                            <div
+                              className="mt-0.5 text-[10px]"
+                              style={{
+                                color: latestBuild?.error
+                                  ? '#FFB4AB'
+                                  : latestBuild?.latestCode && latestBuild.latestCode > 14
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant,
+                              }}
+                            >
+                              {!latestBuild
+                                ? 'Polls liveshine/Widgets latest published release.'
+                                : latestBuild.error
+                                  ? latestBuild.error
+                                  : `Published${latestBuild.publishedDate ? ` · ${latestBuild.publishedDate}` : ''} · SHA-256 verified`}
+                            </div>
+                          </div>
+                          <div className="mt-2.5 flex items-center gap-2">
+                            <button
+                              type="button"
+                              data-testid="apk-check-latest"
+                              disabled={checkingLatest}
+                              onClick={handleCheckLatestBuild}
+                              className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-full text-[11px] font-semibold transition-opacity hover:opacity-90 disabled:opacity-60"
+                              style={{
+                                backgroundColor: scheme.secondaryContainer,
+                                color: scheme.onSecondaryContainer,
+                              }}
+                            >
+                              <RefreshCw
+                                className={`h-3.5 w-3.5 ${checkingLatest ? 'animate-spin' : ''}`}
+                                aria-hidden="true"
+                              />
+                              {checkingLatest ? 'Checking…' : 'Check latest'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowUpdateCard(true);
+                                setUpdateStatusNote(null);
+                                setApkTab('create');
+                              }}
+                              className="inline-flex h-9 items-center justify-center rounded-full px-3.5 text-[11px] font-semibold"
+                              style={{
+                                backgroundColor: scheme.primary,
+                                color: scheme.onPrimary,
+                              }}
+                            >
+                              Install latest
+                            </button>
+                          </div>
                         </div>
                       </div>
                     )}
