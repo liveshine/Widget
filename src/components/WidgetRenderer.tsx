@@ -230,12 +230,12 @@ export function WidgetRenderer({
   const sizeClass = compactPreview
     ? 'min-h-[96px] w-full'
     : size === '2x1'
-      ? 'h-[98px] w-full'
+      ? 'h-[92px] w-full'
       : size === '2x2'
-        ? 'h-[180px] w-[180px]'
+        ? 'h-[178px] w-[178px]'
         : size === '4x2'
-          ? 'h-[172px] w-full'
-          : 'h-[246px] w-full';
+          ? 'h-[168px] w-full'
+          : 'h-[248px] w-full';
 
   const today = new Date();
   const hasImage = Boolean(design.imageUrl) && !imgFailed;
@@ -249,7 +249,7 @@ export function WidgetRenderer({
 
   const actionTiles =
     design.actions.length > 0
-      ? design.actions.slice(0, compact ? 2 : 4)
+      ? design.actions.slice(0, compact || square ? 2 : 4)
       : [{ label: design.buttonLabel || 'Open', url: design.url }];
 
   return (
@@ -257,6 +257,7 @@ export function WidgetRenderer({
       data-testid="live-widget-card"
       data-color-mode={design.colorMode}
       data-kind={design.kind}
+      data-size={size}
       data-visual-style={style}
       style={{
         background: backdropCss,
@@ -265,7 +266,7 @@ export function WidgetRenderer({
       }}
       className={`relative flex flex-col justify-between overflow-hidden border shadow-xl shadow-black/20 transition-all duration-200 ${
         style === 'glass' ? 'backdrop-blur-xl' : ''
-      } ${radiusClass} ${sizeClass} ${compact || square ? 'p-3.5' : 'p-4'}`}
+      } ${radiusClass} ${sizeClass} ${compact ? 'px-3.5 py-2.5' : square ? 'p-3' : tall ? 'p-4' : 'p-3.5'}`}
     >
       {/* Top specular highlight for Glass / Bento polish */}
       {(style === 'glass' || style === 'bento') && (
@@ -278,23 +279,36 @@ export function WidgetRenderer({
         />
       )}
 
-      {/* Top row: Eyebrow pill + Completion counter / Live refresh */}
-      {!compact && design.kind !== 'image' && (design.eyebrow || hasLive || design.kind === 'list') && (
-        <div className="relative mb-2 flex items-center justify-between gap-2">
-          {design.eyebrow ? (
-            <span
-              className="inline-flex max-w-[160px] items-center gap-1.5 truncate rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-[0.01em]"
-              style={{ backgroundColor: mixHexAlpha(accent, 0.18), color: accent }}
-            >
-              <span
-                className="h-1.5 w-1.5 shrink-0 rounded-full"
-                style={{ backgroundColor: accent }}
+      {/* Top row: Eyebrow pill + Completion counter / Live refresh / tiny artwork thumb */}
+      {!compact && design.kind !== 'image' && (design.eyebrow || hasLive || design.kind === 'list' || hasImage) && (
+        <div className="relative mb-1.5 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {hasImage && design.kind !== 'media' && !square && (
+              <img
+                src={design.imageUrl}
+                alt=""
+                referrerPolicy="no-referrer"
+                onError={() => setImgFailed(true)}
+                className="h-5 w-5 shrink-0 rounded-md object-cover ring-1 ring-white/20"
               />
-              <span className="truncate">{design.eyebrow}</span>
-            </span>
-          ) : (
-            <span />
-          )}
+            )}
+            {design.eyebrow ? (
+              <span
+                className={`inline-flex items-center gap-1.5 truncate rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-[0.01em] ${
+                  square ? 'max-w-[100px]' : 'max-w-[160px]'
+                }`}
+                style={{ backgroundColor: mixHexAlpha(accent, 0.18), color: accent }}
+              >
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: accent }}
+                />
+                <span className="truncate">{design.eyebrow}</span>
+              </span>
+            ) : (
+              <span />
+            )}
+          </div>
 
           {design.kind === 'list' && design.items.length > 0 && (
             <span
@@ -323,31 +337,100 @@ export function WidgetRenderer({
                 className={`h-2.5 w-2.5 ${refreshing ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
-              <span>{refreshing ? 'Syncing' : 'Refresh'}</span>
+              {!square && <span>{refreshing ? 'Syncing' : 'Refresh'}</span>}
             </button>
           )}
         </div>
       )}
 
-      {/* Main template body */}
+      {/* Main template body — structurally distinct per 2x1 / 2x2 / 4x2 / 4x3 */}
       <div className={`relative flex min-h-0 flex-1 flex-col ${square ? 'justify-between' : 'justify-center'}`}>
         {design.kind === 'progress' && (
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <div
-                className={`truncate font-display font-semibold leading-tight ${
-                  compact ? 'text-[14px]' : 'text-[18px]'
-                }`}
-              >
+          square ? (
+            <div className="flex flex-1 flex-col items-center justify-between gap-1 text-center">
+              <ProgressRing
+                percent={design.progressPercent}
+                label={ringLabel}
+                accent={accent}
+                track={trackBg}
+                fg={fg}
+                size={68}
+                stroke={7}
+              />
+              <div className="w-full truncate font-display text-[13px] font-semibold leading-tight">
                 {design.title}
               </div>
-              {!compact && (
-                <div className="mt-1 truncate text-[11px] tabular-nums" style={{ color: muted }}>
-                  {design.metricLabel || `${design.progressPercent}% complete`}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="widget-progress-minus"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUpdate?.(adjustProgress(design, -1));
+                  }}
+                  disabled={!onUpdate}
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-full transition-transform active:scale-90 disabled:opacity-50"
+                  style={{ backgroundColor: innerTileBg, color: fg }}
+                  aria-label={`Decrease by ${design.stepSize || 1}`}
+                >
+                  <Minus className="h-3 w-3" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="widget-progress-plus"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUpdate?.(adjustProgress(design, 1));
+                  }}
+                  disabled={!onUpdate}
+                  className="inline-flex h-6 items-center gap-0.5 rounded-full px-2.5 text-[10px] font-semibold tabular-nums transition-transform active:scale-95 disabled:opacity-50"
+                  style={{ backgroundColor: accent, color: onAccent }}
+                  aria-label={`Increase by ${design.stepSize || 1}`}
+                >
+                  <Plus className="h-2.5 w-2.5" aria-hidden="true" />
+                  <span>{design.stepSize || 1}</span>
+                </button>
+              </div>
+            </div>
+          ) : tall ? (
+            <div className="flex flex-1 flex-col justify-between gap-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="line-clamp-2 font-display text-[21px] font-semibold leading-tight">
+                    {design.title}
+                  </div>
+                  <div className="mt-1 truncate text-[12px] font-medium tabular-nums" style={{ color: accent }}>
+                    {design.metricLabel || `${design.progressPercent}% complete`}
+                  </div>
+                  {design.subtitle && (
+                    <p className="mt-1 line-clamp-2 text-[11px] leading-snug" style={{ color: muted }}>
+                      {design.subtitle}
+                    </p>
+                  )}
                 </div>
-              )}
-              {!compact && (
-                <div className="mt-2.5 flex items-center gap-1.5">
+                <ProgressRing
+                  percent={design.progressPercent}
+                  label={ringLabel}
+                  accent={accent}
+                  track={trackBg}
+                  fg={fg}
+                  size={96}
+                  stroke={9}
+                />
+              </div>
+              <div
+                className="flex items-center justify-between gap-2 rounded-2xl px-3 py-2"
+                style={{ backgroundColor: innerTileBg }}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="h-2 w-full overflow-hidden rounded-full" style={{ backgroundColor: trackBg }}>
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{ width: `${Math.max(0, Math.min(100, design.progressPercent))}%`, backgroundColor: accent }}
+                    />
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
                   <button
                     type="button"
                     data-testid="widget-progress-minus"
@@ -356,8 +439,8 @@ export function WidgetRenderer({
                       onUpdate?.(adjustProgress(design, -1));
                     }}
                     disabled={!onUpdate}
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-full transition-transform active:scale-90 disabled:opacity-50"
-                    style={{ backgroundColor: innerTileBg, color: fg }}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full transition-transform active:scale-90 disabled:opacity-50"
+                    style={{ backgroundColor: trackBg, color: fg }}
                     aria-label={`Decrease by ${design.stepSize || 1}`}
                   >
                     <Minus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -370,80 +453,203 @@ export function WidgetRenderer({
                       onUpdate?.(adjustProgress(design, 1));
                     }}
                     disabled={!onUpdate}
-                    className="inline-flex h-7 items-center gap-0.5 rounded-full px-3 text-[11px] font-semibold tabular-nums transition-transform active:scale-95 disabled:opacity-50"
+                    className="inline-flex h-8 items-center gap-1 rounded-full px-3.5 text-[11px] font-semibold tabular-nums transition-transform active:scale-95 disabled:opacity-50"
                     style={{ backgroundColor: accent, color: onAccent }}
                     aria-label={`Increase by ${design.stepSize || 1}`}
                   >
-                    <Plus className="h-3 w-3" aria-hidden="true" />
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{design.stepSize || 1}</span>
                   </button>
-                  {design.progressPercent >= 100 && (
-                    <span className="ml-0.5 text-[10px] font-semibold" style={{ color: accent }}>
-                      Done
-                    </span>
-                  )}
                 </div>
-              )}
+              </div>
             </div>
-            <ProgressRing
-              percent={design.progressPercent}
-              label={ringLabel}
-              accent={accent}
-              track={trackBg}
-              fg={fg}
-              size={compact ? 52 : square ? 62 : 76}
-              stroke={compact ? 6 : 8}
-            />
-          </div>
+          ) : (
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div
+                  className={`truncate font-display font-semibold leading-tight ${
+                    compact ? 'text-[14px]' : 'text-[17px]'
+                  }`}
+                >
+                  {design.title}
+                </div>
+                {!compact && (
+                  <div className="mt-1 truncate text-[11px] tabular-nums" style={{ color: muted }}>
+                    {design.metricLabel || `${design.progressPercent}% complete`}
+                  </div>
+                )}
+                {!compact && (
+                  <div className="mt-2.5 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="widget-progress-minus"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onUpdate?.(adjustProgress(design, -1));
+                      }}
+                      disabled={!onUpdate}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full transition-transform active:scale-90 disabled:opacity-50"
+                      style={{ backgroundColor: innerTileBg, color: fg }}
+                      aria-label={`Decrease by ${design.stepSize || 1}`}
+                    >
+                      <Minus className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="widget-progress-plus"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onUpdate?.(adjustProgress(design, 1));
+                      }}
+                      disabled={!onUpdate}
+                      className="inline-flex h-7 items-center gap-0.5 rounded-full px-3 text-[11px] font-semibold tabular-nums transition-transform active:scale-95 disabled:opacity-50"
+                      style={{ backgroundColor: accent, color: onAccent }}
+                      aria-label={`Increase by ${design.stepSize || 1}`}
+                    >
+                      <Plus className="h-3 w-3" aria-hidden="true" />
+                      <span>{design.stepSize || 1}</span>
+                    </button>
+                    {design.progressPercent >= 100 && (
+                      <span className="ml-0.5 text-[10px] font-semibold" style={{ color: accent }}>
+                        Done
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+              <ProgressRing
+                percent={design.progressPercent}
+                label={ringLabel}
+                accent={accent}
+                track={trackBg}
+                fg={fg}
+                size={compact ? 50 : 74}
+                stroke={compact ? 6 : 8}
+              />
+            </div>
+          )
         )}
 
         {design.kind === 'metric' && (
-          <div className={`flex ${square || compact ? 'flex-col' : 'items-end justify-between gap-3'}`}>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[11px] font-medium" style={{ color: muted }}>
-                {design.title}
+          compact ? (
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[11px] font-medium" style={{ color: muted }}>
+                  {design.title}
+                </div>
+                <div className="truncate text-[10px]" style={{ color: muted }}>
+                  {design.metricLabel || design.subtitle}
+                </div>
               </div>
               <div
                 data-testid="widget-metric-value"
-                className={`mt-1 truncate font-display font-bold tracking-tight tabular-nums leading-none ${
-                  compact ? 'text-[28px]' : square ? 'text-[30px]' : 'text-[38px]'
-                }`}
+                className="shrink-0 font-display text-[26px] font-bold tracking-tight tabular-nums leading-none"
                 style={{ color: accent }}
               >
                 {design.metricValue || '—'}
               </div>
-              <div className="mt-1.5 truncate text-[11px] leading-snug" style={{ color: muted }}>
-                {design.metricLabel || design.subtitle}
+            </div>
+          ) : square ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-1 text-center">
+              <div className="w-full truncate text-[11px] font-medium" style={{ color: muted }}>
+                {design.title}
+              </div>
+              <div
+                data-testid="widget-metric-value"
+                className="w-full truncate font-display text-[32px] font-bold tracking-tight tabular-nums leading-none"
+                style={{ color: accent }}
+              >
+                {design.metricValue || '—'}
+              </div>
+              <div className="w-full truncate rounded-full px-2 py-0.5 text-[10px]" style={{ backgroundColor: innerTileBg, color: fg }}>
+                {design.metricLabel || design.lastUpdated || 'Live'}
               </div>
             </div>
-            {!compact && !square && design.sparkline && design.sparkline.length >= 2 && (
-              <div
-                className="w-[108px] shrink-0 rounded-2xl p-2"
-                style={{ backgroundColor: innerTileBg }}
-              >
-                <SparklineChart
-                  values={design.sparkline}
-                  accent={accent}
-                  height={42}
-                  idSuffix={design.id}
-                />
-                <div className="mt-1 flex items-center justify-between text-[9px]" style={{ color: muted }}>
-                  <span>Trend</span>
-                  <span>{design.lastUpdated || 'Live'}</span>
+          ) : tall ? (
+            <div className="flex flex-1 flex-col justify-between gap-2.5">
+              <div className="min-w-0">
+                <div className="truncate text-[12px] font-medium" style={{ color: muted }}>
+                  {design.title}
+                </div>
+                <div className="mt-1 flex items-baseline gap-2.5">
+                  <div
+                    data-testid="widget-metric-value"
+                    className="font-display text-[44px] font-bold tracking-tight tabular-nums leading-none"
+                    style={{ color: accent }}
+                  >
+                    {design.metricValue || '—'}
+                  </div>
+                  <div className="truncate text-[12px] font-medium" style={{ color: fg }}>
+                    {design.metricLabel}
+                  </div>
+                </div>
+                {design.subtitle && (
+                  <p className="mt-1 line-clamp-2 text-[11px] leading-snug" style={{ color: muted }}>
+                    {design.subtitle}
+                  </p>
+                )}
+              </div>
+              {design.sparkline && design.sparkline.length >= 2 && (
+                <div className="w-full rounded-2xl p-2.5" style={{ backgroundColor: innerTileBg }}>
+                  <SparklineChart
+                    values={design.sparkline}
+                    accent={accent}
+                    height={56}
+                    idSuffix={`${design.id}-lg`}
+                  />
+                  <div className="mt-1 flex items-center justify-between text-[10px]" style={{ color: muted }}>
+                    <span>Trend ({design.sparkline.length} pts)</span>
+                    <span>{design.lastUpdated || 'Live'}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-end justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[11px] font-medium" style={{ color: muted }}>
+                  {design.title}
+                </div>
+                <div
+                  data-testid="widget-metric-value"
+                  className="mt-1 truncate font-display text-[36px] font-bold tracking-tight tabular-nums leading-none"
+                  style={{ color: accent }}
+                >
+                  {design.metricValue || '—'}
+                </div>
+                <div className="mt-1.5 truncate text-[11px] leading-snug" style={{ color: muted }}>
+                  {design.metricLabel || design.subtitle}
                 </div>
               </div>
-            )}
-          </div>
+              {design.sparkline && design.sparkline.length >= 2 && (
+                <div
+                  className="w-[108px] shrink-0 rounded-2xl p-2"
+                  style={{ backgroundColor: innerTileBg }}
+                >
+                  <SparklineChart
+                    values={design.sparkline}
+                    accent={accent}
+                    height={42}
+                    idSuffix={design.id}
+                  />
+                  <div className="mt-1 flex items-center justify-between text-[9px]" style={{ color: muted }}>
+                    <span>Trend</span>
+                    <span>{design.lastUpdated || 'Live'}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )
         )}
 
         {design.kind === 'list' && (
           <div className="flex flex-col gap-1.5">
-            <div className="truncate font-display text-[15px] font-semibold leading-tight">
+            <div className={`truncate font-display font-semibold leading-tight ${square ? 'text-[13px]' : 'text-[15px]'}`}>
               {design.title}
             </div>
             {design.items.length > 0 ? (
               <ul className="mt-0.5 space-y-1">
-                {design.items.slice(0, compact ? 2 : tall ? 5 : 3).map((item, idx) => {
+                {design.items.slice(0, compact ? 1 : square ? 3 : tall ? 5 : 3).map((item, idx) => {
                   const isDone = checked[idx] ?? false;
                   return (
                     <li key={`${item}-${idx}`}>
@@ -456,11 +662,15 @@ export function WidgetRenderer({
                           onUpdate?.(toggleChecklistItem(design, idx));
                         }}
                         disabled={!onUpdate}
-                        className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[12px] transition-all active:scale-[0.99] disabled:opacity-90"
+                        className={`flex w-full items-center gap-2 rounded-xl text-left transition-all active:scale-[0.99] disabled:opacity-90 ${
+                          square ? 'px-2 py-1 text-[10px]' : tall ? 'px-3 py-2 text-[12px]' : 'px-2.5 py-1.5 text-[12px]'
+                        }`}
                         style={{ backgroundColor: innerTileBg }}
                       >
                         <span
-                          className="flex h-4 w-4 shrink-0 items-center justify-center rounded-md border transition-colors"
+                          className={`flex shrink-0 items-center justify-center rounded-md border transition-colors ${
+                            square ? 'h-3.5 w-3.5' : 'h-4 w-4'
+                          }`}
                           style={{
                             backgroundColor: isDone ? accent : 'transparent',
                             borderColor: isDone ? accent : mixHexAlpha(fg, 0.4),
@@ -481,83 +691,151 @@ export function WidgetRenderer({
               </ul>
             ) : (
               <p className="text-xs" style={{ color: muted }}>
-                {design.subtitle || 'Add checklist items in Customize.'}
+                {design.subtitle || 'Add checklist items in Edit.'}
               </p>
             )}
           </div>
         )}
 
         {design.kind === 'clock' && (
-          <div className="flex items-end justify-between gap-3">
-            <div className="min-w-0">
+          square ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-1.5 text-center">
               <div
-                className={`font-display font-bold tracking-tight tabular-nums leading-none ${
-                  compact ? 'text-[32px]' : wide ? 'text-[46px]' : 'text-[38px]'
-                }`}
+                className="font-display text-[36px] font-bold tracking-tight tabular-nums leading-none"
                 style={{ color: accent }}
               >
                 {clock.time}
               </div>
-              <div className={`mt-1.5 truncate font-medium ${compact ? 'text-[11px]' : 'text-xs'}`}>
-                {clock.date}
-              </div>
-            </div>
-            {!compact && !square && design.subtitle && (
-              <div
-                className="max-w-[130px] truncate rounded-2xl px-3 py-2 text-[11px] font-medium"
-                style={{ backgroundColor: innerTileBg, color: fg }}
-              >
-                {design.subtitle}
-              </div>
-            )}
-          </div>
-        )}
-
-        {design.kind === 'calendar' && (
-          <div className="flex items-start gap-3">
-            <div
-              className="flex shrink-0 flex-col items-center justify-center rounded-2xl px-3 py-2 text-center"
-              style={{ backgroundColor: mixHexAlpha(accent, 0.2) }}
-            >
-              <span
-                className="font-display text-[28px] font-bold tabular-nums leading-none"
-                style={{ color: accent }}
-              >
-                {today.getDate()}
-              </span>
-              <span className="mt-1 text-[10px] font-semibold uppercase" style={{ color: fg }}>
-                {clock.day.slice(0, 3)}
-              </span>
-            </div>
-            <div className="min-w-0 flex-1 space-y-1">
-              {design.items.length > 0 && !compact ? (
-                design.items.slice(0, tall ? 4 : 3).map((item, idx) => (
-                  <div
-                    key={`${item}-${idx}`}
-                    className="truncate rounded-xl px-2.5 py-1 text-[11px] font-medium"
-                    style={{ backgroundColor: innerTileBg }}
-                  >
-                    {item}
-                  </div>
-                ))
-              ) : (
-                <div>
-                  <div className="truncate text-sm font-semibold">{clock.day}</div>
-                  <div className="truncate text-[11px]" style={{ color: muted }}>
-                    {clock.monthYear}
-                  </div>
+              <div className="truncate text-[11px] font-medium">{clock.day}</div>
+              {design.subtitle && (
+                <div
+                  className="max-w-full truncate rounded-full px-2.5 py-0.5 text-[10px] font-medium"
+                  style={{ backgroundColor: innerTileBg, color: fg }}
+                >
+                  {design.subtitle}
                 </div>
               )}
             </div>
-          </div>
+          ) : tall ? (
+            <div className="flex flex-1 flex-col justify-between gap-2">
+              <div>
+                <div
+                  className="font-display text-[56px] font-bold tracking-tight tabular-nums leading-none"
+                  style={{ color: accent }}
+                >
+                  {clock.time}
+                </div>
+                <div className="mt-2 truncate text-sm font-medium">{clock.date}</div>
+              </div>
+              {design.subtitle && (
+                <div
+                  className="rounded-2xl px-3.5 py-2.5 text-xs font-medium"
+                  style={{ backgroundColor: innerTileBg, color: fg }}
+                >
+                  {design.subtitle}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-end justify-between gap-3">
+              <div className="min-w-0">
+                <div
+                  className={`font-display font-bold tracking-tight tabular-nums leading-none ${
+                    compact ? 'text-[32px]' : wide ? 'text-[46px]' : 'text-[38px]'
+                  }`}
+                  style={{ color: accent }}
+                >
+                  {clock.time}
+                </div>
+                <div className={`mt-1.5 truncate font-medium ${compact ? 'text-[11px]' : 'text-xs'}`}>
+                  {clock.date}
+                </div>
+              </div>
+              {!compact && design.subtitle && (
+                <div
+                  className="max-w-[130px] truncate rounded-2xl px-3 py-2 text-[11px] font-medium"
+                  style={{ backgroundColor: innerTileBg, color: fg }}
+                >
+                  {design.subtitle}
+                </div>
+              )}
+            </div>
+          )
+        )}
+
+        {design.kind === 'calendar' && (
+          square ? (
+            <div className="flex flex-1 flex-col items-center justify-between gap-1.5 text-center">
+              <div
+                className="flex flex-col items-center justify-center rounded-2xl px-4 py-1.5"
+                style={{ backgroundColor: mixHexAlpha(accent, 0.2) }}
+              >
+                <span className="text-[9px] font-semibold uppercase" style={{ color: fg }}>
+                  {clock.day.slice(0, 3)}
+                </span>
+                <span className="font-display text-[28px] font-bold tabular-nums leading-none" style={{ color: accent }}>
+                  {today.getDate()}
+                </span>
+              </div>
+              <div
+                className="w-full truncate rounded-xl px-2 py-1 text-[10px] font-medium"
+                style={{ backgroundColor: innerTileBg }}
+              >
+                {design.items[0] || design.subtitle || clock.monthYear}
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-start gap-3">
+              <div
+                className={`flex shrink-0 flex-col items-center justify-center rounded-2xl text-center ${
+                  compact ? 'px-2.5 py-1.5' : tall ? 'px-4 py-3' : 'px-3 py-2'
+                }`}
+                style={{ backgroundColor: mixHexAlpha(accent, 0.2) }}
+              >
+                <span
+                  className={`font-display font-bold tabular-nums leading-none ${
+                    compact ? 'text-[22px]' : tall ? 'text-[34px]' : 'text-[28px]'
+                  }`}
+                  style={{ color: accent }}
+                >
+                  {today.getDate()}
+                </span>
+                <span className="mt-0.5 text-[10px] font-semibold uppercase" style={{ color: fg }}>
+                  {clock.day.slice(0, 3)}
+                </span>
+              </div>
+              <div className="min-w-0 flex-1 space-y-1.5">
+                {design.items.length > 0 && !compact ? (
+                  design.items.slice(0, tall ? 4 : 2).map((item, idx) => (
+                    <div
+                      key={`${item}-${idx}`}
+                      className={`truncate rounded-xl px-2.5 font-medium ${
+                        tall ? 'py-2 text-[12px]' : 'py-1.5 text-[11px]'
+                      }`}
+                      style={{ backgroundColor: innerTileBg }}
+                    >
+                      {item}
+                    </div>
+                  ))
+                ) : (
+                  <div>
+                    <div className="truncate text-sm font-semibold">{design.items[0] || clock.day}</div>
+                    <div className="truncate text-[11px]" style={{ color: muted }}>
+                      {clock.monthYear}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )
         )}
 
         {design.kind === 'actions' && (
-          <div className="flex flex-col gap-2">
-            <div className="truncate font-display text-[15px] font-semibold leading-tight">
+          <div className={`flex flex-col ${tall ? 'gap-2.5' : 'gap-2'}`}>
+            <div className={`truncate font-display font-semibold leading-tight ${square ? 'text-[13px]' : 'text-[15px]'}`}>
               {design.title}
             </div>
-            <div className={`grid gap-1.5 ${actionTiles.length <= 2 ? 'grid-cols-2' : 'grid-cols-2'}`}>
+            <div className={`grid gap-1.5 ${square ? 'grid-cols-1' : 'grid-cols-2'}`}>
               {actionTiles.map((act, idx) => (
                 <a
                   key={`${act.label}-${idx}`}
@@ -565,8 +843,13 @@ export function WidgetRenderer({
                   target="_blank"
                   rel="noreferrer"
                   onClick={(e) => e.stopPropagation()}
-                  className="flex items-center justify-between gap-1 rounded-2xl px-3 py-2 text-[12px] font-semibold transition-transform active:scale-[0.97]"
-                  style={{ backgroundColor: idx === 0 && style === 'bold' ? accent : innerTileBg, color: idx === 0 && style === 'bold' ? onAccent : fg }}
+                  className={`flex items-center justify-between gap-1 rounded-2xl font-semibold transition-transform active:scale-[0.97] ${
+                    compact ? 'px-2.5 py-1.5 text-[11px]' : tall ? 'px-3.5 py-3 text-[13px]' : 'px-3 py-2 text-[12px]'
+                  }`}
+                  style={{
+                    backgroundColor: idx === 0 && style === 'bold' ? accent : innerTileBg,
+                    color: idx === 0 && style === 'bold' ? onAccent : fg,
+                  }}
                 >
                   <span className="truncate">{act.label}</span>
                   <ArrowUpRight className="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden="true" />
@@ -577,43 +860,70 @@ export function WidgetRenderer({
         )}
 
         {design.kind === 'media' && (
-          <div className="flex items-center gap-3.5">
-            <div
-              className={`shrink-0 overflow-hidden rounded-[14px] ${compact ? 'h-12 w-12' : 'h-16 w-16'}`}
-              style={{ backgroundColor: trackBg }}
-            >
-              {hasImage ? (
-                <img
-                  src={design.imageUrl}
-                  alt={design.title}
-                  referrerPolicy="no-referrer"
-                  onError={() => setImgFailed(true)}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center">
-                  <Disc3 className="h-6 w-6 opacity-70" style={{ color: accent }} aria-hidden="true" />
-                </div>
-              )}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="truncate font-display text-[15px] font-semibold leading-tight">
+          square ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center">
+              <div className="h-16 w-16 shrink-0 overflow-hidden rounded-[14px]" style={{ backgroundColor: trackBg }}>
+                {hasImage ? (
+                  <img
+                    src={design.imageUrl}
+                    alt={design.title}
+                    referrerPolicy="no-referrer"
+                    onError={() => setImgFailed(true)}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center">
+                    <Disc3 className="h-6 w-6 opacity-70" style={{ color: accent }} aria-hidden="true" />
+                  </div>
+                )}
+              </div>
+              <div className="w-full truncate font-display text-[13px] font-semibold leading-tight">
                 {design.title}
               </div>
-              {design.subtitle && (
-                <p className="mt-1 line-clamp-2 text-[11px] leading-snug" style={{ color: muted }}>
-                  {design.subtitle}
-                </p>
-              )}
             </div>
-          </div>
+          ) : (
+            <div className="flex items-center gap-3.5">
+              <div
+                className={`shrink-0 overflow-hidden rounded-[14px] ${
+                  compact ? 'h-12 w-12' : tall ? 'h-24 w-24' : 'h-16 w-16'
+                }`}
+                style={{ backgroundColor: trackBg }}
+              >
+                {hasImage ? (
+                  <img
+                    src={design.imageUrl}
+                    alt={design.title}
+                    referrerPolicy="no-referrer"
+                    onError={() => setImgFailed(true)}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center">
+                    <Disc3 className="h-6 w-6 opacity-70" style={{ color: accent }} aria-hidden="true" />
+                  </div>
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className={`truncate font-display font-semibold leading-tight ${tall ? 'text-[19px]' : 'text-[15px]'}`}>
+                  {design.title}
+                </div>
+                {design.subtitle && (
+                  <p className={`mt-1 text-[11px] leading-snug ${tall ? 'line-clamp-3' : 'line-clamp-2'}`} style={{ color: muted }}>
+                    {design.subtitle}
+                  </p>
+                )}
+              </div>
+            </div>
+          )
         )}
 
         {design.kind === 'image' && (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-1 flex-col justify-between gap-2">
             {!compact && (
               <div
-                className={`w-full overflow-hidden rounded-[14px] ${tall ? 'h-28' : 'h-[72px]'}`}
+                className={`w-full overflow-hidden rounded-[14px] ${
+                  square ? 'h-20' : tall ? 'h-32' : 'h-[78px]'
+                }`}
                 style={{ backgroundColor: trackBg }}
               >
                 {hasImage ? (
@@ -631,29 +941,51 @@ export function WidgetRenderer({
                 )}
               </div>
             )}
-            <div className="min-w-0">
-              <div className="truncate text-sm font-semibold leading-tight">{design.title}</div>
-              {design.subtitle && (
-                <p className="mt-0.5 truncate text-[11px]" style={{ color: muted }}>
-                  {design.subtitle}
-                </p>
+            <div className="flex items-center gap-2.5">
+              {compact && hasImage && (
+                <img
+                  src={design.imageUrl}
+                  alt={design.title}
+                  referrerPolicy="no-referrer"
+                  onError={() => setImgFailed(true)}
+                  className="h-10 w-10 shrink-0 rounded-xl object-cover"
+                />
               )}
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-semibold leading-tight">{design.title}</div>
+                {design.subtitle && (
+                  <p className="mt-0.5 truncate text-[11px]" style={{ color: muted }}>
+                    {design.subtitle}
+                  </p>
+                )}
+              </div>
             </div>
           </div>
         )}
 
         {design.kind === 'text' && (
-          <div>
+          <div className="flex flex-col gap-1.5">
+            {hasImage && tall && (
+              <img
+                src={design.imageUrl}
+                alt={design.title}
+                referrerPolicy="no-referrer"
+                onError={() => setImgFailed(true)}
+                className="mb-1 h-20 w-full rounded-2xl object-cover"
+              />
+            )}
             <div
-              className={`line-clamp-2 font-display font-semibold leading-snug ${
-                compact ? 'text-[15px]' : 'text-[20px]'
+              className={`font-display font-semibold leading-snug ${
+                compact ? 'line-clamp-1 text-[15px]' : square ? 'line-clamp-2 text-[16px]' : tall ? 'line-clamp-3 text-[24px]' : 'line-clamp-2 text-[20px]'
               }`}
             >
               {design.title}
             </div>
             {design.subtitle && (
               <p
-                className={`mt-1 leading-snug ${compact ? 'line-clamp-1 text-[11px]' : 'line-clamp-2 text-xs'}`}
+                className={`leading-snug ${
+                  compact ? 'line-clamp-1 text-[11px]' : tall ? 'line-clamp-3 text-[13px]' : 'line-clamp-2 text-xs'
+                }`}
                 style={{ color: muted }}
               >
                 {design.subtitle}
@@ -666,7 +998,7 @@ export function WidgetRenderer({
       {/* Primary action pill only on legacy non-interactive cards */}
       {!compact &&
         !['progress', 'list', 'clock', 'actions', 'metric'].includes(design.kind) && (
-          <div className={`relative flex items-center gap-2 ${square ? 'mt-2' : 'mt-2.5'}`}>
+          <div className={`relative flex items-center gap-2 ${square ? 'mt-1.5' : 'mt-2.5'}`}>
             <span
               className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[11px] font-semibold"
               style={{ backgroundColor: accent, color: onAccent }}

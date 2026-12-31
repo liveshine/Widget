@@ -428,6 +428,17 @@ object GeminiClient {
         val kindRaw = json.optString("kind", "text").lowercase()
         val kind = if (requestedKind == "auto") kindRaw.takeIf { it in SUPPORTED_KINDS } ?: "text" else requestedKind
 
+        val rawStyle = json.optString("visualStyle", WidgetDesign.STYLE_BENTO).lowercase()
+        val rawLive = json.optString("liveSource", WidgetDesign.LIVE_NONE).lowercase()
+        val pct = json.optInt("progressPercent", 0).coerceIn(0, 100)
+        val target = json.optInt("targetValue", 100).coerceIn(1, 100000)
+        val current = if (json.has("currentValue")) {
+            json.optInt("currentValue", 0).coerceIn(0, 100000)
+        } else {
+            ((pct / 100f) * target).toInt()
+        }
+        val step = json.optInt("stepSize", if (target <= 20) 1 else 10).coerceIn(1, 1000)
+
         return WidgetDesign(
             url = metadata.url,
             title = json.optString("title", metadata.title).ifBlank { metadata.title }.take(46),
@@ -439,15 +450,21 @@ object GeminiClient {
             textColor = validHex(json.optString("textColor"), "#EAF2EE"),
             accentColor = validHex(json.optString("accentColor"), "#A5D0BC"),
             colorMode = colorMode,
+            visualStyle = if (rawStyle in WidgetDesign.VISUAL_STYLES) rawStyle else WidgetDesign.STYLE_BENTO,
             sizePreset = sizePreset,
             kind = kind,
             eyebrow = json.optString("eyebrow").take(28),
             metricValue = json.optString("metricValue").take(16),
             metricLabel = json.optString("metricLabel").take(42),
-            progressPercent = json.optInt("progressPercent", 0).coerceIn(0, 100),
+            progressPercent = pct,
+            currentValue = current,
+            targetValue = target,
+            stepSize = step,
+            liveSource = if (rawLive in WidgetDesign.LIVE_SOURCES) rawLive else WidgetDesign.LIVE_NONE,
             items = items,
             actions = actions,
-            designNotes = json.optString("designNotes").take(160)
+            designNotes = json.optString("designNotes").take(160),
+            createdByAi = true
         )
     }
 

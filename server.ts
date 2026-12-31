@@ -627,6 +627,7 @@ app.post('/api/generate-widget', async (req: Request, res: Response) => {
       requestedKind: templateHint,
       sizePreset,
       colorMode,
+      createdByAi: true,
     });
 
     res.json({ design, metadata });

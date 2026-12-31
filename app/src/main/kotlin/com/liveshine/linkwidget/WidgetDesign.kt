@@ -43,7 +43,8 @@ data class WidgetDesign(
     val liveCity: String = "London",
     val lastUpdated: String = "",
     val actions: List<WidgetAction> = emptyList(),
-    val designNotes: String = ""
+    val designNotes: String = "",
+    val createdByAi: Boolean = false
 ) {
     fun background(): Int = parseColor(backgroundColor, Color.rgb(28, 37, 33))
     fun foreground(): Int = ensureReadable(background(), parseColor(textColor, Color.rgb(234, 242, 238)), 4.5)
@@ -140,6 +141,7 @@ data class WidgetDesign(
             .put("lastUpdated", lastUpdated.take(24))
             .put("actions", actionArray)
             .put("designNotes", designNotes.take(160))
+            .put("createdByAi", createdByAi)
             .toString()
     }
 
@@ -246,7 +248,8 @@ data class WidgetDesign(
                     liveCity = json.optString("liveCity", "London").ifBlank { "London" }.take(48),
                     lastUpdated = json.optString("lastUpdated").take(24),
                     actions = parsedActions,
-                    designNotes = json.optString("designNotes").take(160)
+                    designNotes = json.optString("designNotes").take(160),
+                    createdByAi = json.optBoolean("createdByAi", false)
                 )
             } catch (_: Exception) {
                 null

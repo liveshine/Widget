@@ -99,5 +99,21 @@ class WidgetDesignTest {
         assertEquals(listOf(14, 15, 18), decoded?.sparkline)
         assertEquals(5, decoded?.currentValue)
         assertEquals(8, decoded?.targetValue)
+        assertEquals(false, decoded?.createdByAi)
+    }
+
+    @Test
+    fun createdByAiRoundTripsThroughJson() {
+        val aiWidget = WidgetDesign(
+            title = "AI Focus",
+            subtitle = "Created with Gemini",
+            kind = "progress",
+            createdByAi = true
+        )
+        val decodedAi = WidgetDesign.fromJson(aiWidget.toJson())
+        assertEquals(true, decodedAi?.createdByAi)
+
+        val starter = WidgetDesign.fromJson("""{"title":"Starter","kind":"text"}""")
+        assertEquals(false, starter?.createdByAi)
     }
 }

@@ -7,16 +7,20 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Download,
   Image as ImageIcon,
   Info,
   Layers,
   LayoutGrid,
   Link2,
+  Loader2,
   Mail,
   MessageSquare,
   Moon,
   Palette,
+  Pencil,
   RefreshCw,
   Settings,
   ShieldCheck,
@@ -27,6 +31,7 @@ import {
   Sun,
   Trash2,
   Wifi,
+  X,
 } from 'lucide-react';
 import {
   contrastRatio,
@@ -65,6 +70,7 @@ interface AndroidAppPreviewProps {
   onChangeSeed: (hex: string) => void;
   onToggleDark: () => void;
   onSelectFromLibrary: (design: WidgetDesign) => void;
+  onUpdateWidgetById: (id: string, patch: Partial<WidgetDesign>) => void;
   onDeleteFromLibrary: (id: string) => void;
   onRestoreExamples: () => void;
   onGenerated: (design: WidgetDesign) => void;
@@ -131,8 +137,6 @@ const PROMPT_GOALS: {
     base: 'Create a bold 2x2 Bento shortcut grid widget with 4 editable quick-launch tiles',
   },
 ];
-
-const PROMPT_TONES: { id: VisualStyle; label: string }[] = VISUAL_STYLES;
 
 const COLOR_PRESETS = [
   { name: 'Sage', bg: '#1C2521', accent: '#A5D0BC', fg: '#EAF2EE' },
@@ -218,6 +222,7 @@ export function AndroidAppPreview({
   onChangeSeed,
   onToggleDark,
   onSelectFromLibrary,
+  onUpdateWidgetById,
   onDeleteFromLibrary,
   onRestoreExamples,
   onGenerated,
@@ -233,20 +238,21 @@ export function AndroidAppPreview({
     setApkTab(next);
   };
 
-  // Form states mirroring MainActivity.kt CreateScreen
-  const [urlInput, setUrlInput] = useState(design.url);
+  // Form states mirroring MainActivity.kt CreateScreen (decluttered 3-step flow)
+  const [urlInput, setUrlInput] = useState('');
   const [promptInput, setPromptInput] = useState('');
   const [templateHint, setTemplateHint] = useState<TemplateHint>('auto');
+  const [draftSizePreset, setDraftSizePreset] = useState<WidgetSize>(design.sizePreset || '4x2');
+  const [draftColorMode, setDraftColorMode] = useState<'dynamic' | 'ai'>('dynamic');
+  const [draftImageUrl, setDraftImageUrl] = useState('');
   const [promptGoal, setPromptGoal] = useState<string | null>(null);
-  const [promptTone, setPromptTone] = useState<VisualStyle>('bento');
-  const [showLinkField, setShowLinkField] = useState(Boolean(design.url));
+  const [showMoreOptions, setShowMoreOptions] = useState(false);
   const [fetchingMeta, setFetchingMeta] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [refreshingLive, setRefreshingLive] = useState(false);
 
-  // Zero-AI inline widget customizer state mirroring MainActivity.kt CustomizeWidgetCard
-  const [showCustomizer, setShowCustomizer] = useState(false);
-  const [draftEdit, setDraftEdit] = useState<WidgetDesign | null>(null);
+  // Per-widget AI-only editor inside Library tab mirroring MainActivity.kt LibraryScreen
+  const [editingDraft, setEditingDraft] = useState<WidgetDesign | null>(null);
 
   // Selectable AI model & reasoning effort (persisted locally)
   const [selectedModel, setSelectedModel] = useState<WebModelId>(() => {
@@ -324,8 +330,10 @@ export function AndroidAppPreview({
   };
 
   useEffect(() => {
-    setUrlInput(design.url);
-  }, [design.id, design.url]);
+    if (apkTab !== 'library' && editingDraft) {
+      setEditingDraft(null);
+    }
+  }, [apkTab, editingDraft]);
 
   const effectiveBg =
     design.colorMode === 'dynamic' ? scheme.surfaceContainer : design.backgroundColor;
@@ -351,17 +359,14 @@ export function AndroidAppPreview({
         return;
       }
       const meta = data.metadata ?? data;
+      if (meta.imageUrl) {
+        setDraftImageUrl(String(meta.imageUrl));
+      }
       if (meta.title && !promptInput.trim()) {
         setPromptInput(
           `${meta.title}${meta.description ? ` — ${String(meta.description).slice(0, 80)}` : ''}`
         );
       }
-      onUpdateDesign({
-        url: meta.url || candidate,
-        title: meta.title ? String(meta.title).slice(0, 46) : design.title,
-        subtitle: meta.description ? String(meta.description).slice(0, 96) : design.subtitle,
-        imageUrl: meta.imageUrl || design.imageUrl,
-      });
       showPhoneToast('Loaded link details.');
     } catch {
       showPhoneToast('Network error while reading link.');
@@ -398,7 +403,7 @@ export function AndroidAppPreview({
   };
 
   const handleGenerate = async () => {
-    const effectivePrompt = promptInput.trim() || design.title || 'Clean Material 3 widget.';
+    const effectivePrompt = promptInput.trim() || 'Clean Material 3 Bento widget.';
     const safeUrl = normalizeUrl(urlInput);
     setGenerating(true);
     try {
@@ -409,17 +414,13 @@ export function AndroidAppPreview({
           instruction: effectivePrompt,
           url: safeUrl,
           templateHint,
-          sizePreset: design.sizePreset,
-          colorMode: design.colorMode,
+          sizePreset: draftSizePreset,
+          colorMode: draftColorMode,
           darkTheme: scheme.dark,
           seedColor: scheme.primary,
           model: selectedModel,
           effort: selectedEffort,
-          pageMetadata: {
-            title: design.title,
-            description: design.subtitle,
-            imageUrl: design.imageUrl,
-          },
+          pageMetadata: draftImageUrl ? { imageUrl: draftImageUrl } : undefined,
         }),
       });
       const data = await resp.json();
@@ -427,9 +428,19 @@ export function AndroidAppPreview({
         showPhoneToast(data.error || 'Generation failed.');
         return;
       }
-      onGenerated(data.design as WidgetDesign);
-      showPhoneToast(`Created ${data.design.title}`);
-      onNotify(`Generated "${data.design.title}"`);
+      const created: WidgetDesign = {
+        ...(data.design as WidgetDesign),
+        createdByAi: true,
+        sizePreset: draftSizePreset,
+        imageUrl: (data.design as WidgetDesign).imageUrl || draftImageUrl || '',
+      };
+      onGenerated(created);
+      setPromptInput('');
+      setPromptGoal(null);
+      setDraftImageUrl('');
+      switchApkTab('library');
+      showPhoneToast(`Created ${created.title} — tap Edit to customize`);
+      onNotify(`Generated "${created.title}"`);
     } catch {
       showPhoneToast('Could not reach generator endpoint.');
     } finally {
@@ -535,54 +546,54 @@ export function AndroidAppPreview({
     }
   };
 
-  const handleToggleCustomizer = () => {
-    if (!showCustomizer) {
-      setDraftEdit({
-        ...design,
-        items: [...design.items],
-        checkedItems: [...(design.checkedItems ?? [])],
-        sparkline: [...(design.sparkline ?? [])],
-      });
-      setShowCustomizer(true);
-    } else {
-      setShowCustomizer(false);
-      setDraftEdit(null);
-    }
+  const handleOpenEditor = (item: WidgetDesign) => {
+    if (!item.createdByAi) return;
+    setEditingDraft({
+      ...item,
+      items: [...item.items],
+      checkedItems: [...(item.checkedItems ?? [])],
+      sparkline: [...(item.sparkline ?? [])],
+    });
   };
 
-  const handleApplyDraft = () => {
-    if (!draftEdit) return;
-    const syncedChecked = draftEdit.items.map((_, idx) => Boolean(draftEdit.checkedItems?.[idx]));
-    onUpdateDesign({
-      eyebrow: draftEdit.eyebrow,
-      buttonLabel: draftEdit.buttonLabel,
-      title: draftEdit.title,
-      subtitle: draftEdit.subtitle,
-      progressPercent: draftEdit.progressPercent,
-      currentValue: draftEdit.currentValue,
-      targetValue: draftEdit.targetValue,
-      stepSize: draftEdit.stepSize,
-      metricValue: draftEdit.metricValue,
-      metricLabel: draftEdit.metricLabel,
-      items: draftEdit.items,
+  const handleSaveEditor = () => {
+    if (!editingDraft || !editingDraft.createdByAi) return;
+    const syncedChecked = editingDraft.items.map((_, idx) =>
+      Boolean(editingDraft.checkedItems?.[idx])
+    );
+    const patch: Partial<WidgetDesign> = {
+      eyebrow: editingDraft.eyebrow,
+      buttonLabel: editingDraft.buttonLabel,
+      title: editingDraft.title,
+      subtitle: editingDraft.subtitle,
+      sizePreset: editingDraft.sizePreset,
+      progressPercent: editingDraft.progressPercent,
+      currentValue: editingDraft.currentValue,
+      targetValue: editingDraft.targetValue,
+      stepSize: editingDraft.stepSize,
+      metricValue: editingDraft.metricValue,
+      metricLabel: editingDraft.metricLabel,
+      items: editingDraft.items,
       checkedItems: syncedChecked,
-      visualStyle: draftEdit.visualStyle,
-      liveSource: draftEdit.liveSource,
-      liveCity: draftEdit.liveCity,
-      cornerStyle: draftEdit.cornerStyle,
-      colorMode: draftEdit.colorMode,
-      backgroundColor: draftEdit.backgroundColor,
-      textColor: draftEdit.textColor,
-      accentColor: draftEdit.accentColor,
-    });
-    setShowCustomizer(false);
-    setDraftEdit(null);
-    showPhoneToast(`Saved changes to ${draftEdit.title || design.title}`);
+      visualStyle: editingDraft.visualStyle,
+      liveSource: editingDraft.liveSource,
+      liveCity: editingDraft.liveCity,
+      cornerStyle: editingDraft.cornerStyle,
+      colorMode: editingDraft.colorMode,
+      backgroundColor: editingDraft.backgroundColor,
+      textColor: editingDraft.textColor,
+      accentColor: editingDraft.accentColor,
+      imageUrl: editingDraft.imageUrl,
+      createdByAi: true,
+    };
+    onUpdateWidgetById(editingDraft.id, patch);
+    setEditingDraft(null);
+    showPhoneToast(`Saved ${editingDraft.title}`);
   };
 
   const handleQuickUpdate = (updated: WidgetDesign) => {
-    if (showCustomizer && draftEdit && draftEdit.id === updated.id) {
-      setDraftEdit(updated);
+    if (editingDraft && editingDraft.id === updated.id) {
+      setEditingDraft(updated);
       return;
     }
     onUpdateDesign({
@@ -609,7 +620,11 @@ export function AndroidAppPreview({
       if (!res.ok || !data?.patch) {
         throw new Error(data?.error || 'Could not sync live feed.');
       }
-      onUpdateDesign(data.patch);
+      if (editingDraft && editingDraft.id === target.id) {
+        setEditingDraft({ ...editingDraft, ...data.patch });
+      } else {
+        onUpdateWidgetById(target.id, data.patch);
+      }
       showPhoneToast(`Synced ${data.patch.title || target.title}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Live refresh failed.';
@@ -619,18 +634,15 @@ export function AndroidAppPreview({
     }
   };
 
-  const handleCycleImage = () => {
-    if (design.imageUrl) {
-      onUpdateDesign({ imageUrl: '' });
-      showPhoneToast('Cleared widget image.');
+  const handleToggleDraftImage = () => {
+    if (draftImageUrl) {
+      setDraftImageUrl('');
+      showPhoneToast('Removed attached image.');
     } else {
-      onUpdateDesign({ imageUrl: SAMPLE_COVER });
+      setDraftImageUrl(SAMPLE_COVER);
       showPhoneToast('Attached cover artwork.');
     }
   };
-
-  const hasCover = Boolean(design.imageUrl);
-  const activePreviewDesign = showCustomizer && draftEdit ? draftEdit : design;
 
   return (
     <MotionConfig reducedMotion="user">
@@ -860,606 +872,54 @@ export function AndroidAppPreview({
                           </div>
                         )}
 
-                        {/* Live Widget Preview Card matching MainActivity.kt StudioCard */}
-                        <motion.div
-                          layout
-                          transition={STUDIO_SPRING}
-                          className="rounded-3xl p-3.5"
-                          style={{
-                            backgroundColor: scheme.surfaceLow,
-                            border: `1px solid ${scheme.outlineVariant}6B`,
-                          }}
-                        >
-                          <div className="mb-2.5 flex items-center justify-between gap-2">
-                            <span
-                              className="truncate text-[10px] font-semibold"
-                              style={{ color: scheme.primary }}
-                            >
-                              {showCustomizer && draftEdit
-                                ? `Editing · ${draftEdit.kind} · ${draftEdit.sizePreset}`
-                                : `Latest · ${design.kind} · ${design.sizePreset}`}
-                            </span>
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              <motion.button
-                                whileTap={{ scale: 0.94 }}
-                                transition={PILL_SPRING}
-                                type="button"
-                                data-testid="apk-customize-toggle"
-                                onClick={handleToggleCustomizer}
-                                className="inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors hover:opacity-90"
-                                style={{
-                                  backgroundColor: showCustomizer
-                                    ? scheme.primary
-                                    : scheme.surfaceHigh,
-                                  color: showCustomizer ? scheme.onPrimary : scheme.onSurface,
-                                }}
-                              >
-                                <SlidersHorizontal className="h-2.5 w-2.5" aria-hidden="true" />
-                                {showCustomizer ? 'Done' : 'Customize'}
-                              </motion.button>
-                              <motion.button
-                                whileTap={{ scale: 0.94 }}
-                                transition={PILL_SPRING}
-                                type="button"
-                                onClick={() => setPhoneMode('home')}
-                                className="whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold transition-opacity hover:opacity-90"
-                                style={{
-                                  backgroundColor: scheme.secondaryContainer,
-                                  color: scheme.onSecondaryContainer,
-                                }}
-                              >
-                                Pin
-                              </motion.button>
-                            </div>
-                          </div>
-                          <AnimatePresence mode="wait" initial={false}>
-                            <motion.div
-                              key={`${activePreviewDesign.id}-${activePreviewDesign.kind}-${activePreviewDesign.sizePreset}`}
-                              data-testid="apk-preview-widget-motion"
-                              initial={{ opacity: 0, y: 8, scale: 0.95 }}
-                              animate={{ opacity: 1, y: 0, scale: 1 }}
-                              exit={{ opacity: 0, y: -6, scale: 0.96 }}
-                              transition={STUDIO_SPRING}
-                              layout
-                            >
-                              <WidgetRenderer
-                                design={activePreviewDesign}
-                                scheme={scheme}
-                                onUpdate={handleQuickUpdate}
-                                onRefreshLive={handleRefreshLive}
-                                refreshing={refreshingLive}
-                              />
-                            </motion.div>
-                          </AnimatePresence>
-                        </motion.div>
-
-                        {/* Zero-AI On-Device Widget Customizer Card with spring expand/collapse */}
-                        <AnimatePresence initial={false}>
-                        {showCustomizer && draftEdit && (
-                          <motion.div
-                            key="customize-panel"
-                            data-testid="apk-customize-card"
-                            initial={{ opacity: 0, y: -10, scale: 0.97 }}
-                            animate={{ opacity: 1, y: 0, scale: 1 }}
-                            exit={{ opacity: 0, y: -8, scale: 0.97 }}
-                            transition={STUDIO_SPRING}
-                            layout
-                            className="flex flex-col gap-2.5 rounded-3xl p-3.5"
-                            style={{
-                              backgroundColor: scheme.surfaceLow,
-                              border: `1px solid ${scheme.outlineVariant}6B`,
-                            }}
+                        {/* Clean 3-step AI Widget Composer (No preview, no Customize button) */}
+                        <div className="px-0.5 pt-1">
+                          <h2
+                            className="font-display text-[19px] font-semibold tracking-tight"
+                            style={{ color: scheme.onSurface }}
                           >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-1.5">
-                                <SlidersHorizontal
-                                  className="h-3.5 w-3.5"
-                                  style={{ color: scheme.primary }}
-                                  aria-hidden="true"
-                                />
-                                <span
-                                  className="text-[12px] font-semibold"
-                                  style={{ color: scheme.onSurface }}
-                                >
-                                  Customize without AI
-                                </span>
-                              </div>
-                              <span
-                                className="text-[10px] font-semibold"
-                                style={{ color: scheme.primary }}
-                              >
-                                Instant edit
-                              </span>
-                            </div>
+                            New AI widget
+                          </h2>
+                          <p
+                            className="mt-0.5 text-[11px] leading-snug"
+                            style={{ color: scheme.onSurfaceVariant }}
+                          >
+                            Describe it once, generate, then edit it anytime in Library.
+                          </p>
+                        </div>
 
-                            <div className="grid grid-cols-2 gap-2">
-                              <label className="flex flex-col gap-1">
-                                <span
-                                  className="text-[10px] font-medium"
-                                  style={{ color: scheme.onSurfaceVariant }}
-                                >
-                                  Eyebrow
-                                </span>
-                                <input
-                                  type="text"
-                                  value={draftEdit.eyebrow}
-                                  onChange={(e) =>
-                                    setDraftEdit({
-                                      ...draftEdit,
-                                      eyebrow: e.target.value.slice(0, 28),
-                                    })
-                                  }
-                                  className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
-                                  style={{
-                                    backgroundColor: scheme.surfaceHigh,
-                                    color: scheme.onSurface,
-                                  }}
-                                />
-                              </label>
-                              <label className="flex flex-col gap-1">
-                                <span
-                                  className="text-[10px] font-medium"
-                                  style={{ color: scheme.onSurfaceVariant }}
-                                >
-                                  Button
-                                </span>
-                                <input
-                                  type="text"
-                                  value={draftEdit.buttonLabel}
-                                  onChange={(e) =>
-                                    setDraftEdit({
-                                      ...draftEdit,
-                                      buttonLabel: e.target.value.slice(0, 18),
-                                    })
-                                  }
-                                  className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
-                                  style={{
-                                    backgroundColor: scheme.surfaceHigh,
-                                    color: scheme.onSurface,
-                                  }}
-                                />
-                              </label>
-                            </div>
-
-                            <label className="flex flex-col gap-1">
-                              <span
-                                className="text-[10px] font-medium"
-                                style={{ color: scheme.onSurfaceVariant }}
-                              >
-                                Title
-                              </span>
-                              <input
-                                type="text"
-                                data-testid="apk-customize-title"
-                                value={draftEdit.title}
-                                onChange={(e) =>
-                                  setDraftEdit({
-                                    ...draftEdit,
-                                    title: e.target.value.slice(0, 46),
-                                  })
-                                }
-                                className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
-                                style={{
-                                  backgroundColor: scheme.surfaceHigh,
-                                  color: scheme.onSurface,
-                                }}
-                              />
-                            </label>
-
-                            <label className="flex flex-col gap-1">
-                              <span
-                                className="text-[10px] font-medium"
-                                style={{ color: scheme.onSurfaceVariant }}
-                              >
-                                Subtitle
-                              </span>
-                              <input
-                                type="text"
-                                value={draftEdit.subtitle}
-                                onChange={(e) =>
-                                  setDraftEdit({
-                                    ...draftEdit,
-                                    subtitle: e.target.value.slice(0, 96),
-                                  })
-                                }
-                                className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
-                                style={{
-                                  backgroundColor: scheme.surfaceHigh,
-                                  color: scheme.onSurface,
-                                }}
-                              />
-                            </label>
-
-                            {draftEdit.kind === 'progress' && (
-                              <div className="flex flex-col gap-1">
-                                <div className="flex items-center justify-between text-[10px]">
-                                  <span style={{ color: scheme.onSurfaceVariant }}>Progress</span>
-                                  <span
-                                    className="font-semibold tabular-nums"
-                                    style={{ color: scheme.primary }}
-                                  >
-                                    {draftEdit.progressPercent}%
-                                  </span>
-                                </div>
-                                <input
-                                  type="range"
-                                  data-testid="apk-customize-progress"
-                                  min={0}
-                                  max={100}
-                                  value={draftEdit.progressPercent}
-                                  onChange={(e) =>
-                                    setDraftEdit({
-                                      ...draftEdit,
-                                      progressPercent: Number(e.target.value),
-                                    })
-                                  }
-                                  className="w-full"
-                                  style={{ accentColor: scheme.primary }}
-                                />
-                              </div>
-                            )}
-
-                            {draftEdit.kind === 'metric' && (
-                              <div className="grid grid-cols-2 gap-2">
-                                <label className="flex flex-col gap-1">
-                                  <span
-                                    className="text-[10px] font-medium"
-                                    style={{ color: scheme.onSurfaceVariant }}
-                                  >
-                                    Value
-                                  </span>
-                                  <input
-                                    type="text"
-                                    value={draftEdit.metricValue}
-                                    onChange={(e) =>
-                                      setDraftEdit({
-                                        ...draftEdit,
-                                        metricValue: e.target.value.slice(0, 16),
-                                      })
-                                    }
-                                    className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
-                                    style={{
-                                      backgroundColor: scheme.surfaceHigh,
-                                      color: scheme.onSurface,
-                                    }}
-                                  />
-                                </label>
-                                <label className="flex flex-col gap-1">
-                                  <span
-                                    className="text-[10px] font-medium"
-                                    style={{ color: scheme.onSurfaceVariant }}
-                                  >
-                                    Unit label
-                                  </span>
-                                  <input
-                                    type="text"
-                                    value={draftEdit.metricLabel}
-                                    onChange={(e) =>
-                                      setDraftEdit({
-                                        ...draftEdit,
-                                        metricLabel: e.target.value.slice(0, 42),
-                                      })
-                                    }
-                                    className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
-                                    style={{
-                                      backgroundColor: scheme.surfaceHigh,
-                                      color: scheme.onSurface,
-                                    }}
-                                  />
-                                </label>
-                              </div>
-                            )}
-
-                            {draftEdit.kind === 'list' && (
-                              <label className="flex flex-col gap-1">
-                                <span
-                                  className="text-[10px] font-medium"
-                                  style={{ color: scheme.onSurfaceVariant }}
-                                >
-                                  Items (one per line)
-                                </span>
-                                <textarea
-                                  rows={3}
-                                  value={draftEdit.items.join('\n')}
-                                  onChange={(e) =>
-                                    setDraftEdit({
-                                      ...draftEdit,
-                                      items: e.target.value
-                                        .split('\n')
-                                        .map((line) => line.trim().slice(0, 70))
-                                        .filter(Boolean)
-                                        .slice(0, 5),
-                                    })
-                                  }
-                                  className="resize-none rounded-xl px-2.5 py-2 text-[11px] outline-none"
-                                  style={{
-                                    backgroundColor: scheme.surfaceHigh,
-                                    color: scheme.onSurface,
-                                  }}
-                                />
-                              </label>
-                            )}
-
-                            <div className="flex flex-col gap-1">
-                              <span
-                                className="text-[10px] font-medium"
-                                style={{ color: scheme.onSurfaceVariant }}
-                              >
-                                Corners
-                              </span>
-                              <div
-                                className="grid grid-cols-3 gap-1 rounded-full p-1"
-                                style={{ backgroundColor: scheme.surfaceHigh }}
-                              >
-                                {CORNER_STYLES.map((c) => {
-                                  const active = draftEdit.cornerStyle === c.id;
-                                  return (
-                                    <button
-                                      key={c.id}
-                                      type="button"
-                                      onClick={() =>
-                                        setDraftEdit({ ...draftEdit, cornerStyle: c.id })
-                                      }
-                                      className="rounded-full py-1 text-[10px] font-semibold transition-colors"
-                                      style={{
-                                        backgroundColor: active
-                                          ? scheme.secondaryContainer
-                                          : 'transparent',
-                                        color: active
-                                          ? scheme.onSecondaryContainer
-                                          : scheme.onSurfaceVariant,
-                                      }}
-                                    >
-                                      {c.label}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-
-                            <div className="flex flex-col gap-1">
-                              <span
-                                className="text-[10px] font-medium"
-                                style={{ color: scheme.onSurfaceVariant }}
-                              >
-                                Visual style
-                              </span>
-                              <div className="grid grid-cols-4 gap-1">
-                                {VISUAL_STYLES.map((st) => {
-                                  const active = (draftEdit.visualStyle || 'bento') === st.id;
-                                  return (
-                                    <button
-                                      key={st.id}
-                                      type="button"
-                                      onClick={() =>
-                                        setDraftEdit({ ...draftEdit, visualStyle: st.id })
-                                      }
-                                      className="rounded-xl py-1 text-[10px] font-semibold transition-colors"
-                                      style={{
-                                        backgroundColor: active
-                                          ? scheme.primaryContainer
-                                          : scheme.surfaceHigh,
-                                        color: active
-                                          ? scheme.onPrimaryContainer
-                                          : scheme.onSurfaceVariant,
-                                      }}
-                                    >
-                                      {st.label}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-
-                            {draftEdit.kind === 'progress' && (
-                              <div className="grid grid-cols-2 gap-2">
-                                <label className="flex flex-col gap-1">
-                                  <span
-                                    className="text-[10px] font-medium"
-                                    style={{ color: scheme.onSurfaceVariant }}
-                                  >
-                                    Goal target
-                                  </span>
-                                  <input
-                                    type="number"
-                                    min={1}
-                                    max={10000}
-                                    value={draftEdit.targetValue}
-                                    onChange={(e) => {
-                                      const nextTarget = Math.max(1, Number(e.target.value) || 1);
-                                      const nextCurrent = Math.min(draftEdit.currentValue, nextTarget);
-                                      setDraftEdit({
-                                        ...draftEdit,
-                                        targetValue: nextTarget,
-                                        currentValue: nextCurrent,
-                                        progressPercent: Math.round((nextCurrent * 100) / nextTarget),
-                                        metricValue: nextTarget !== 100 ? `${nextCurrent}/${nextTarget}` : `${Math.round((nextCurrent * 100) / nextTarget)}%`,
-                                      });
-                                    }}
-                                    className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
-                                    style={{
-                                      backgroundColor: scheme.surfaceHigh,
-                                      color: scheme.onSurface,
-                                    }}
-                                  />
-                                </label>
-                                <label className="flex flex-col gap-1">
-                                  <span
-                                    className="text-[10px] font-medium"
-                                    style={{ color: scheme.onSurfaceVariant }}
-                                  >
-                                    +/− step
-                                  </span>
-                                  <input
-                                    type="number"
-                                    min={1}
-                                    max={1000}
-                                    value={draftEdit.stepSize}
-                                    onChange={(e) =>
-                                      setDraftEdit({
-                                        ...draftEdit,
-                                        stepSize: Math.max(1, Number(e.target.value) || 1),
-                                      })
-                                    }
-                                    className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
-                                    style={{
-                                      backgroundColor: scheme.surfaceHigh,
-                                      color: scheme.onSurface,
-                                    }}
-                                  />
-                                </label>
-                              </div>
-                            )}
-
-                            <div className="flex flex-col gap-1">
-                              <span
-                                className="text-[10px] font-medium"
-                                style={{ color: scheme.onSurfaceVariant }}
-                              >
-                                Live data feed
-                              </span>
-                              <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
-                                {LIVE_SOURCES.map((src) => {
-                                  const active = (draftEdit.liveSource || 'none') === src.id;
-                                  return (
-                                    <button
-                                      key={src.id}
-                                      type="button"
-                                      onClick={() =>
-                                        setDraftEdit({ ...draftEdit, liveSource: src.id })
-                                      }
-                                      className="shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-[10px] font-semibold"
-                                      style={{
-                                        backgroundColor: active
-                                          ? scheme.secondaryContainer
-                                          : scheme.surfaceHigh,
-                                        color: active
-                                          ? scheme.onSecondaryContainer
-                                          : scheme.onSurfaceVariant,
-                                      }}
-                                    >
-                                      {src.label}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                              {draftEdit.liveSource === 'weather' && (
-                                <input
-                                  type="text"
-                                  value={draftEdit.liveCity || ''}
-                                  onChange={(e) =>
-                                    setDraftEdit({ ...draftEdit, liveCity: e.target.value })
-                                  }
-                                  placeholder="City name (e.g. Tokyo)"
-                                  className="mt-1 h-8 rounded-xl px-2.5 text-[11px] outline-none"
-                                  style={{
-                                    backgroundColor: scheme.surfaceHigh,
-                                    color: scheme.onSurface,
-                                  }}
-                                />
-                              )}
-                            </div>
-
-                            <div className="flex flex-col gap-1">
-                              <span
-                                className="text-[10px] font-medium"
-                                style={{ color: scheme.onSurfaceVariant }}
-                              >
-                                Color presets
-                              </span>
-                              <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setDraftEdit({ ...draftEdit, colorMode: 'dynamic' })
-                                  }
-                                  className="shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold"
-                                  style={{
-                                    backgroundColor:
-                                      draftEdit.colorMode === 'dynamic'
-                                        ? scheme.primaryContainer
-                                        : scheme.surfaceHigh,
-                                    color:
-                                      draftEdit.colorMode === 'dynamic'
-                                        ? scheme.onPrimaryContainer
-                                        : scheme.onSurfaceVariant,
-                                  }}
-                                >
-                                  Dynamic
-                                </button>
-                                {COLOR_PRESETS.map((preset) => {
-                                  const active =
-                                    draftEdit.colorMode === 'custom' &&
-                                    draftEdit.backgroundColor.toLowerCase() ===
-                                      preset.bg.toLowerCase();
-                                  return (
-                                    <button
-                                      key={preset.name}
-                                      type="button"
-                                      onClick={() =>
-                                        setDraftEdit({
-                                          ...draftEdit,
-                                          colorMode: 'custom',
-                                          backgroundColor: preset.bg,
-                                          textColor: preset.fg,
-                                          accentColor: preset.accent,
-                                        })
-                                      }
-                                      className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold"
-                                      style={{
-                                        backgroundColor: active
-                                          ? scheme.secondaryContainer
-                                          : scheme.surfaceHigh,
-                                        color: scheme.onSurface,
-                                        border: active
-                                          ? `1px solid ${scheme.primary}`
-                                          : '1px solid transparent',
-                                      }}
-                                    >
-                                      <span
-                                        className="h-2.5 w-2.5 rounded-full"
-                                        style={{ backgroundColor: preset.accent }}
-                                      />
-                                      {preset.name}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-2 pt-0.5">
+                        {/* Step 1: Quick starter chips */}
+                        <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
+                          {PROMPT_GOALS.map((goal) => {
+                            const selected = promptGoal === goal.label;
+                            return (
                               <button
+                                key={goal.label}
                                 type="button"
+                                data-testid={`apk-goal-${goal.kind}-${goal.label.toLowerCase().replace(/\s+/g, '-')}`}
                                 onClick={() => {
-                                  setShowCustomizer(false);
-                                  setDraftEdit(null);
+                                  setPromptGoal(goal.label);
+                                  setTemplateHint(goal.kind);
+                                  setPromptInput(goal.base);
                                 }}
-                                className="inline-flex h-9 flex-[0.85] items-center justify-center rounded-full text-[11px] font-semibold"
+                                className="shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-semibold transition-colors"
                                 style={{
-                                  backgroundColor: scheme.surfaceHigh,
-                                  color: scheme.onSurface,
+                                  backgroundColor: selected
+                                    ? scheme.primaryContainer
+                                    : scheme.surfaceLow,
+                                  color: selected
+                                    ? scheme.onPrimaryContainer
+                                    : scheme.onSurfaceVariant,
+                                  border: `1px solid ${selected ? scheme.primary : `${scheme.outlineVariant}6B`}`,
                                 }}
                               >
-                                Cancel
+                                {goal.label}
                               </button>
-                              <button
-                                type="button"
-                                data-testid="apk-customize-save"
-                                onClick={handleApplyDraft}
-                                className="inline-flex h-9 flex-[1.3] items-center justify-center rounded-full text-[11px] font-semibold"
-                                style={{
-                                  backgroundColor: scheme.primary,
-                                  color: scheme.onPrimary,
-                                }}
-                              >
-                                Save &amp; apply
-                              </button>
-                            </div>
-                          </motion.div>
-                        )}
-                        </AnimatePresence>
+                            );
+                          })}
+                        </div>
 
-                        {/* Tonal Composer Card (Link + Fetch + Prompt) */}
+                        {/* Step 2: Prompt Card + Attached Image Thumbnail Chip */}
                         <div
                           className="flex flex-col gap-3 rounded-3xl p-3.5"
                           style={{
@@ -1468,94 +928,20 @@ export function AndroidAppPreview({
                           }}
                         >
                           <div className="flex flex-col gap-1.5">
-                            <span
+                            <label
+                              htmlFor="apk-prompt"
                               className="text-[11px] font-semibold"
                               style={{ color: scheme.onSurface }}
                             >
-                              Style presets
-                            </span>
-                            <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
-                              {PROMPT_GOALS.map((goal) => {
-                                const selected = promptGoal === goal.label;
-                                return (
-                                  <button
-                                    key={goal.label}
-                                    type="button"
-                                    data-testid={`apk-goal-${goal.kind}-${goal.label.toLowerCase().replace(/\s+/g, '-')}`}
-                                    onClick={() => {
-                                      setPromptGoal(goal.label);
-                                      setTemplateHint(goal.kind);
-                                      setPromptTone(goal.visualStyle);
-                                      setPromptInput(
-                                        `${goal.base}. Visual style: ${goal.visualStyle}.`
-                                      );
-                                    }}
-                                    className="shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-[10px] font-semibold transition-colors"
-                                    style={{
-                                      backgroundColor: selected
-                                        ? scheme.primaryContainer
-                                        : scheme.surfaceHigh,
-                                      color: selected
-                                        ? scheme.onPrimaryContainer
-                                        : scheme.onSurfaceVariant,
-                                    }}
-                                  >
-                                    {goal.label}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                              {PROMPT_TONES.map((tone) => {
-                                const active = promptTone === tone.id;
-                                return (
-                                  <button
-                                    key={tone.id}
-                                    type="button"
-                                    onClick={() => {
-                                      setPromptTone(tone.id);
-                                      onUpdateDesign({ visualStyle: tone.id });
-                                      const g = PROMPT_GOALS.find((x) => x.label === promptGoal);
-                                      if (g) {
-                                        setPromptInput(
-                                          `${g.base}. Visual style: ${tone.id}.`
-                                        );
-                                      }
-                                    }}
-                                    className="rounded-full px-2.5 py-0.5 text-[10px] font-medium transition-colors"
-                                    style={{
-                                      backgroundColor: active
-                                        ? scheme.secondaryContainer
-                                        : 'transparent',
-                                      color: active
-                                        ? scheme.onSecondaryContainer
-                                        : scheme.onSurfaceVariant,
-                                      border: active
-                                        ? '1px solid transparent'
-                                        : `1px solid ${scheme.outlineVariant}88`,
-                                    }}
-                                  >
-                                    {tone.label}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-
-                          <div className="flex flex-col gap-1.5">
-                            <label
-                              htmlFor="apk-prompt"
-                              className="text-[11px] font-medium"
-                              style={{ color: scheme.onSurfaceVariant }}
-                            >
-                              Describe your widget
+                              What should this widget do?
                             </label>
                             <textarea
                               id="apk-prompt"
-                              rows={3}
+                              data-testid="apk-prompt-input"
+                              rows={4}
                               value={promptInput}
                               onChange={(e) => setPromptInput(e.target.value)}
-                              placeholder="Daily hydration ring 5/8, live Tokyo weather, or 4 checkable tasks…"
+                              placeholder="Example: Hydration habit ring starting at 5/8, live Tokyo weather, or 4 daily tasks…"
                               className="w-full resize-none rounded-2xl px-3 py-2.5 text-xs leading-snug outline-none placeholder:opacity-65"
                               style={{
                                 backgroundColor: scheme.surfaceHigh,
@@ -1564,224 +950,271 @@ export function AndroidAppPreview({
                             />
                           </div>
 
-                          <div className="flex flex-col gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setShowLinkField((prev) => !prev)}
-                              className="inline-flex w-fit items-center gap-1.5 text-[11px] font-medium transition-opacity hover:opacity-80"
-                              style={{ color: scheme.primary }}
-                            >
-                              <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>{showLinkField ? 'Hide optional link' : 'Add optional link'}</span>
-                            </button>
-
-                            {showLinkField && (
-                              <div className="flex items-center gap-2">
-                                <div
-                                  className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-2xl px-3"
-                                  style={{ backgroundColor: scheme.surfaceHigh }}
-                                >
-                                  <Link2
-                                    className="h-3.5 w-3.5 shrink-0"
-                                    style={{ color: scheme.onSurfaceVariant }}
-                                    aria-hidden="true"
-                                  />
-                                  <input
-                                    id="apk-url"
-                                    type="url"
-                                    value={urlInput}
-                                    onChange={(e) => setUrlInput(e.target.value)}
-                                    placeholder="https://example.com"
-                                    className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:opacity-65"
-                                    style={{ color: scheme.onSurface }}
-                                  />
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={handleFetchMeta}
-                                  disabled={fetchingMeta}
-                                  className="inline-flex h-10 shrink-0 items-center justify-center rounded-2xl px-3.5 text-[11px] font-semibold transition-opacity hover:opacity-85 disabled:opacity-50"
-                                  style={{
-                                    backgroundColor: scheme.secondaryContainer,
-                                    color: scheme.onSecondaryContainer,
-                                  }}
-                                >
-                                  {fetchingMeta ? '…' : 'Fetch'}
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Tonal Style & Layout Options Card */}
-                        <div
-                          className="flex flex-col gap-3.5 rounded-3xl p-3.5"
-                          style={{
-                            backgroundColor: scheme.surfaceLow,
-                            border: `1px solid ${scheme.outlineVariant}6B`,
-                          }}
-                        >
-                          {/* Template tonal chips */}
-                          <div>
+                          {draftImageUrl && (
                             <div
-                              className="mb-1.5 text-[11px] font-semibold"
-                              style={{ color: scheme.onSurface }}
-                            >
-                              Template
-                            </div>
-                            <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
-                              {TEMPLATE_CATALOG.map((item) => {
-                                const selected = templateHint === item.id;
-                                return (
-                                  <button
-                                    key={item.id}
-                                    type="button"
-                                    onClick={() => setTemplateHint(item.id)}
-                                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition-colors"
-                                    style={
-                                      selected
-                                        ? {
-                                            backgroundColor: scheme.secondaryContainer,
-                                            color: scheme.onSecondaryContainer,
-                                          }
-                                        : {
-                                            backgroundColor: scheme.surfaceHigh,
-                                            color: scheme.onSurfaceVariant,
-                                          }
-                                    }
-                                  >
-                                    {selected && <Check className="h-3 w-3" aria-hidden="true" />}
-                                    {item.label}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-
-                          {/* Size tonal pill track */}
-                          <div>
-                            <div
-                              className="mb-1.5 text-[11px] font-semibold"
-                              style={{ color: scheme.onSurface }}
-                            >
-                              Size
-                            </div>
-                            <div
-                              className="grid grid-cols-4 gap-1 rounded-full p-1"
+                              data-testid="apk-draft-image-chip"
+                              className="flex items-center gap-2.5 rounded-2xl p-2"
                               style={{ backgroundColor: scheme.surfaceHigh }}
                             >
-                              {SIZES.map((s) => {
-                                const active = design.sizePreset === s;
-                                return (
-                                  <button
-                                    key={s}
-                                    type="button"
-                                    onClick={() => onUpdateDesign({ sizePreset: s })}
-                                    className="relative rounded-full py-1.5 text-[11px] font-semibold tabular-nums transition-colors"
-                                    style={{
-                                      color: active
-                                        ? scheme.onSecondaryContainer
-                                        : scheme.onSurfaceVariant,
-                                    }}
-                                  >
-                                    {active && (
-                                      <motion.span
-                                        layoutId="apk-size-pill"
-                                        transition={PILL_SPRING}
-                                        className="absolute inset-0 rounded-full"
-                                        style={{ backgroundColor: scheme.secondaryContainer }}
-                                      />
-                                    )}
-                                    <span className="relative z-10">{s}</span>
-                                  </button>
-                                );
-                              })}
+                              <img
+                                src={draftImageUrl}
+                                alt="Selected widget cover"
+                                className="h-9 w-9 shrink-0 rounded-xl object-cover"
+                              />
+                              <span
+                                className="min-w-0 flex-1 truncate text-[11px] font-medium"
+                                style={{ color: scheme.onSurface }}
+                              >
+                                Image attached
+                              </span>
+                              <button
+                                type="button"
+                                aria-label="Remove attached image"
+                                onClick={() => setDraftImageUrl('')}
+                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
+                                style={{
+                                  backgroundColor: scheme.surfaceLow,
+                                  color: scheme.onSurfaceVariant,
+                                }}
+                              >
+                                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
                             </div>
-                          </div>
+                          )}
 
-                          {/* Color source tonal pill track */}
-                          <div>
-                            <div
-                              className="mb-1.5 text-[11px] font-semibold"
-                              style={{ color: scheme.onSurface }}
-                            >
-                              Color source
-                            </div>
-                            <div
-                              className="grid grid-cols-2 gap-1 rounded-full p-1"
-                              style={{ backgroundColor: scheme.surfaceHigh }}
-                            >
-                              {(
-                                [
-                                  ['dynamic', 'Dynamic', Palette],
-                                  ['ai', 'AI palette', Sparkles],
-                                ] as const
-                              ).map(([mode, label, ModeIcon]) => {
-                                const active =
-                                  mode === 'dynamic'
-                                    ? design.colorMode === 'dynamic'
-                                    : design.colorMode !== 'dynamic';
-                                return (
-                                  <button
-                                    key={mode}
-                                    type="button"
-                                    onClick={() => onUpdateDesign({ colorMode: mode })}
-                                    className="relative inline-flex items-center justify-center gap-1.5 rounded-full py-1.5 text-[11px] font-semibold transition-colors"
-                                    style={{
-                                      color: active
-                                        ? scheme.onSecondaryContainer
-                                        : scheme.onSurfaceVariant,
-                                    }}
-                                  >
-                                    {active && (
-                                      <motion.span
-                                        layoutId="apk-color-mode-pill"
-                                        transition={PILL_SPRING}
-                                        className="absolute inset-0 rounded-full"
-                                        style={{ backgroundColor: scheme.secondaryContainer }}
-                                      />
-                                    )}
-                                    <ModeIcon className="relative z-10 h-3.5 w-3.5" aria-hidden="true" />
-                                    <span className="relative z-10">{label}</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Primary Action Row */}
-                        <div className="flex items-center gap-2.5 pt-0.5">
                           <button
                             type="button"
-                            onClick={handleCycleImage}
-                            className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-opacity hover:opacity-85"
+                            data-testid="apk-more-options-toggle"
+                            aria-expanded={showMoreOptions}
+                            onClick={() => setShowMoreOptions((prev) => !prev)}
+                            className="flex w-full items-center justify-between rounded-2xl px-3 py-2 text-[11px] font-semibold transition-colors"
                             style={{
                               backgroundColor: scheme.surfaceHigh,
-                              color: scheme.onSurface,
+                              color: scheme.onSurfaceVariant,
                             }}
                           >
-                            <ImageIcon className="h-4 w-4" aria-hidden="true" />
-                            {hasCover ? 'Image set' : 'Image'}
+                            <span>
+                              More options · {draftSizePreset} · {draftColorMode === 'dynamic' ? 'Dynamic' : 'AI palette'}
+                            </span>
+                            {showMoreOptions ? (
+                              <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            )}
                           </button>
-                          <button
-                            type="button"
-                            onClick={handleGenerate}
-                            disabled={generating}
-                            className="inline-flex h-11 flex-[1.45] items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-60"
-                            style={{
-                              backgroundColor: scheme.primary,
-                              color: scheme.onPrimary,
-                            }}
-                          >
-                            <Sparkles className="h-4 w-4" aria-hidden="true" />
-                            {generating ? 'Generating…' : 'Generate widget'}
-                          </button>
+
+                          <AnimatePresence initial={false}>
+                            {showMoreOptions && (
+                              <motion.div
+                                key="create-more-options"
+                                data-testid="apk-more-options-panel"
+                                initial={{ opacity: 0, height: 0 }}
+                                animate={{ opacity: 1, height: 'auto' }}
+                                exit={{ opacity: 0, height: 0 }}
+                                transition={STUDIO_SPRING}
+                                className="overflow-hidden"
+                              >
+                                <div className="flex flex-col gap-3 pt-1">
+                                  {/* Size */}
+                                  <div>
+                                    <div
+                                      className="mb-1.5 text-[10px] font-semibold"
+                                      style={{ color: scheme.onSurfaceVariant }}
+                                    >
+                                      Widget size
+                                    </div>
+                                    <div
+                                      className="grid grid-cols-4 gap-1 rounded-full p-1"
+                                      style={{ backgroundColor: scheme.surfaceHigh }}
+                                    >
+                                      {SIZES.map((s) => {
+                                        const active = draftSizePreset === s;
+                                        return (
+                                          <button
+                                            key={s}
+                                            type="button"
+                                            data-testid={`apk-create-size-${s}`}
+                                            onClick={() => setDraftSizePreset(s)}
+                                            className="rounded-full py-1.5 text-[11px] font-semibold tabular-nums transition-colors"
+                                            style={{
+                                              backgroundColor: active
+                                                ? scheme.secondaryContainer
+                                                : 'transparent',
+                                              color: active
+                                                ? scheme.onSecondaryContainer
+                                                : scheme.onSurfaceVariant,
+                                            }}
+                                          >
+                                            {s}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+
+                                  {/* Color source */}
+                                  <div>
+                                    <div
+                                      className="mb-1.5 text-[10px] font-semibold"
+                                      style={{ color: scheme.onSurfaceVariant }}
+                                    >
+                                      Color source
+                                    </div>
+                                    <div
+                                      className="grid grid-cols-2 gap-1 rounded-full p-1"
+                                      style={{ backgroundColor: scheme.surfaceHigh }}
+                                    >
+                                      {(
+                                        [
+                                          ['dynamic', 'Dynamic', Palette],
+                                          ['ai', 'AI palette', Sparkles],
+                                        ] as const
+                                      ).map(([mode, label, ModeIcon]) => {
+                                        const active = draftColorMode === mode;
+                                        return (
+                                          <button
+                                            key={mode}
+                                            type="button"
+                                            onClick={() => setDraftColorMode(mode)}
+                                            className="inline-flex items-center justify-center gap-1.5 rounded-full py-1.5 text-[11px] font-semibold transition-colors"
+                                            style={{
+                                              backgroundColor: active
+                                                ? scheme.secondaryContainer
+                                                : 'transparent',
+                                              color: active
+                                                ? scheme.onSecondaryContainer
+                                                : scheme.onSurfaceVariant,
+                                            }}
+                                          >
+                                            <ModeIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                                            <span>{label}</span>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+
+                                  {/* Template */}
+                                  <div>
+                                    <div
+                                      className="mb-1.5 text-[10px] font-semibold"
+                                      style={{ color: scheme.onSurfaceVariant }}
+                                    >
+                                      Template hint
+                                    </div>
+                                    <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
+                                      {TEMPLATE_CATALOG.map((item) => {
+                                        const selected = templateHint === item.id;
+                                        return (
+                                          <button
+                                            key={item.id}
+                                            type="button"
+                                            onClick={() => setTemplateHint(item.id)}
+                                            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1 text-[10px] font-semibold transition-colors"
+                                            style={{
+                                              backgroundColor: selected
+                                                ? scheme.secondaryContainer
+                                                : scheme.surfaceHigh,
+                                              color: selected
+                                                ? scheme.onSecondaryContainer
+                                                : scheme.onSurfaceVariant,
+                                            }}
+                                          >
+                                            {selected && <Check className="h-3 w-3" aria-hidden="true" />}
+                                            {item.label}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+
+                                  {/* Attach image */}
+                                  <button
+                                    type="button"
+                                    data-testid="apk-attach-image-btn"
+                                    onClick={handleToggleDraftImage}
+                                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full text-[11px] font-semibold transition-opacity hover:opacity-85"
+                                    style={{
+                                      backgroundColor: scheme.surfaceHigh,
+                                      color: scheme.onSurface,
+                                    }}
+                                  >
+                                    <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                                    {draftImageUrl ? 'Remove attached image' : 'Attach image from library'}
+                                  </button>
+
+                                  {/* Optional link */}
+                                  <div className="flex items-center gap-2">
+                                    <div
+                                      className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-2xl px-3"
+                                      style={{ backgroundColor: scheme.surfaceHigh }}
+                                    >
+                                      <Link2
+                                        className="h-3.5 w-3.5 shrink-0"
+                                        style={{ color: scheme.onSurfaceVariant }}
+                                        aria-hidden="true"
+                                      />
+                                      <input
+                                        id="apk-url"
+                                        type="url"
+                                        value={urlInput}
+                                        onChange={(e) => setUrlInput(e.target.value)}
+                                        placeholder="Optional link https://…"
+                                        className="min-w-0 flex-1 bg-transparent text-[11px] outline-none placeholder:opacity-65"
+                                        style={{ color: scheme.onSurface }}
+                                      />
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={handleFetchMeta}
+                                      disabled={fetchingMeta}
+                                      className="inline-flex h-9 shrink-0 items-center justify-center rounded-2xl px-3 text-[11px] font-semibold transition-opacity hover:opacity-85 disabled:opacity-50"
+                                      style={{
+                                        backgroundColor: scheme.secondaryContainer,
+                                        color: scheme.onSecondaryContainer,
+                                      }}
+                                    >
+                                      {fetchingMeta ? '…' : 'Fetch'}
+                                    </button>
+                                  </div>
+                                </div>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
                         </div>
+
+                        {/* Step 3: High-contrast Generate Button (spinner + text visible while generating) */}
+                        <button
+                          type="button"
+                          data-testid="apk-generate-btn"
+                          onClick={handleGenerate}
+                          disabled={generating}
+                          className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full text-sm font-semibold shadow-sm transition-opacity hover:opacity-95 disabled:cursor-wait disabled:opacity-90"
+                          style={{
+                            backgroundColor: scheme.primary,
+                            color: scheme.onPrimary,
+                          }}
+                        >
+                          {generating ? (
+                            <>
+                              <Loader2
+                                className="h-4 w-4 animate-spin"
+                                style={{ color: scheme.onPrimary }}
+                                aria-hidden="true"
+                              />
+                              <span>Generating…</span>
+                            </>
+                          ) : (
+                            <>
+                              <Sparkles className="h-4 w-4" aria-hidden="true" />
+                              <span>Generate widget</span>
+                            </>
+                          )}
+                        </button>
                       </motion.div>
                     )}
 
-                    {/* TAB 2: LibraryScreen */}
+                    {/* TAB 2: LibraryScreen (Thumbnails + AI-only Edit + Focused Editor) */}
                     {apkTab === 'library' && (
                       <motion.div
                         key="tab-library"
@@ -1791,7 +1224,648 @@ export function AndroidAppPreview({
                         transition={STUDIO_SPRING}
                         className="flex flex-col gap-2.5 pb-4"
                       >
-                        {library.length === 0 ? (
+                        {editingDraft && editingDraft.createdByAi ? (
+                          /* Focused per-widget AI Editor inside Library */
+                          <motion.div
+                            key={`edit-${editingDraft.id}`}
+                            data-testid="apk-library-editor"
+                            initial={{ opacity: 0, y: 10, scale: 0.98 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            transition={STUDIO_SPRING}
+                            className="flex flex-col gap-3"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span
+                                  className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                  style={{
+                                    backgroundColor: scheme.primaryContainer,
+                                    color: scheme.onPrimaryContainer,
+                                  }}
+                                >
+                                  AI widget
+                                </span>
+                                <span
+                                  className="truncate text-[11px] font-semibold tabular-nums"
+                                  style={{ color: scheme.onSurfaceVariant }}
+                                >
+                                  {editingDraft.kind} · {editingDraft.sizePreset}
+                                </span>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onSelectFromLibrary(editingDraft);
+                                    setPhoneMode('home');
+                                  }}
+                                  className="rounded-full px-2.5 py-1 text-[10px] font-semibold"
+                                  style={{
+                                    backgroundColor: scheme.secondaryContainer,
+                                    color: scheme.onSecondaryContainer,
+                                  }}
+                                >
+                                  Pin
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label="Close editor"
+                                  onClick={() => setEditingDraft(null)}
+                                  className="flex h-7 w-7 items-center justify-center rounded-full"
+                                  style={{
+                                    backgroundColor: scheme.surfaceHigh,
+                                    color: scheme.onSurfaceVariant,
+                                  }}
+                                >
+                                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Live size-responsive widget preview inside AI editor */}
+                            <div
+                              data-testid="apk-editor-preview-card"
+                              className="flex flex-col items-center justify-center rounded-3xl p-3"
+                              style={{
+                                backgroundColor: scheme.surfaceLow,
+                                border: `1px solid ${scheme.outlineVariant}6B`,
+                              }}
+                            >
+                              <div
+                                className={
+                                  editingDraft.sizePreset === '2x2'
+                                    ? 'flex w-full justify-center'
+                                    : 'w-full'
+                                }
+                              >
+                                <WidgetRenderer
+                                  design={editingDraft}
+                                  scheme={scheme}
+                                  onUpdate={handleQuickUpdate}
+                                  onRefreshLive={handleRefreshLive}
+                                  refreshing={refreshingLive}
+                                />
+                              </div>
+                            </div>
+
+                            {/* Editor Form */}
+                            <div
+                              className="flex flex-col gap-2.5 rounded-3xl p-3.5"
+                              style={{
+                                backgroundColor: scheme.surfaceLow,
+                                border: `1px solid ${scheme.outlineVariant}6B`,
+                              }}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5">
+                                  <SlidersHorizontal
+                                    className="h-3.5 w-3.5"
+                                    style={{ color: scheme.primary }}
+                                    aria-hidden="true"
+                                  />
+                                  <span
+                                    className="text-[12px] font-semibold"
+                                    style={{ color: scheme.onSurface }}
+                                  >
+                                    Customize AI widget
+                                  </span>
+                                </div>
+                                <span
+                                  className="text-[10px] font-semibold tabular-nums"
+                                  style={{ color: scheme.primary }}
+                                >
+                                  {editingDraft.sizePreset}
+                                </span>
+                              </div>
+
+                              {/* Dynamic Size Switcher */}
+                              <div className="flex flex-col gap-1">
+                                <span
+                                  className="text-[10px] font-medium"
+                                  style={{ color: scheme.onSurfaceVariant }}
+                                >
+                                  Size
+                                </span>
+                                <div
+                                  className="grid grid-cols-4 gap-1 rounded-full p-1"
+                                  style={{ backgroundColor: scheme.surfaceHigh }}
+                                >
+                                  {SIZES.map((s) => {
+                                    const active = editingDraft.sizePreset === s;
+                                    return (
+                                      <button
+                                        key={s}
+                                        type="button"
+                                        data-testid={`apk-editor-size-${s}`}
+                                        onClick={() =>
+                                          setEditingDraft({ ...editingDraft, sizePreset: s })
+                                        }
+                                        className="rounded-full py-1.5 text-[10px] font-semibold tabular-nums transition-colors"
+                                        style={{
+                                          backgroundColor: active
+                                            ? scheme.primary
+                                            : 'transparent',
+                                          color: active
+                                            ? scheme.onPrimary
+                                            : scheme.onSurfaceVariant,
+                                        }}
+                                      >
+                                        {s}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              {/* Visual Style */}
+                              <div className="flex flex-col gap-1">
+                                <span
+                                  className="text-[10px] font-medium"
+                                  style={{ color: scheme.onSurfaceVariant }}
+                                >
+                                  Visual style
+                                </span>
+                                <div className="grid grid-cols-4 gap-1">
+                                  {VISUAL_STYLES.map((st) => {
+                                    const active = (editingDraft.visualStyle || 'bento') === st.id;
+                                    return (
+                                      <button
+                                        key={st.id}
+                                        type="button"
+                                        onClick={() =>
+                                          setEditingDraft({ ...editingDraft, visualStyle: st.id })
+                                        }
+                                        className="rounded-xl py-1 text-[10px] font-semibold transition-colors"
+                                        style={{
+                                          backgroundColor: active
+                                            ? scheme.primaryContainer
+                                            : scheme.surfaceHigh,
+                                          color: active
+                                            ? scheme.onPrimaryContainer
+                                            : scheme.onSurfaceVariant,
+                                        }}
+                                      >
+                                        {st.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-2">
+                                <label className="flex flex-col gap-1">
+                                  <span
+                                    className="text-[10px] font-medium"
+                                    style={{ color: scheme.onSurfaceVariant }}
+                                  >
+                                    Eyebrow
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={editingDraft.eyebrow}
+                                    onChange={(e) =>
+                                      setEditingDraft({
+                                        ...editingDraft,
+                                        eyebrow: e.target.value.slice(0, 28),
+                                      })
+                                    }
+                                    className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                    style={{
+                                      backgroundColor: scheme.surfaceHigh,
+                                      color: scheme.onSurface,
+                                    }}
+                                  />
+                                </label>
+                                <label className="flex flex-col gap-1">
+                                  <span
+                                    className="text-[10px] font-medium"
+                                    style={{ color: scheme.onSurfaceVariant }}
+                                  >
+                                    Button
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={editingDraft.buttonLabel}
+                                    onChange={(e) =>
+                                      setEditingDraft({
+                                        ...editingDraft,
+                                        buttonLabel: e.target.value.slice(0, 18),
+                                      })
+                                    }
+                                    className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                    style={{
+                                      backgroundColor: scheme.surfaceHigh,
+                                      color: scheme.onSurface,
+                                    }}
+                                  />
+                                </label>
+                              </div>
+
+                              <label className="flex flex-col gap-1">
+                                <span
+                                  className="text-[10px] font-medium"
+                                  style={{ color: scheme.onSurfaceVariant }}
+                                >
+                                  Title
+                                </span>
+                                <input
+                                  type="text"
+                                  data-testid="apk-editor-title"
+                                  value={editingDraft.title}
+                                  onChange={(e) =>
+                                    setEditingDraft({
+                                      ...editingDraft,
+                                      title: e.target.value.slice(0, 46),
+                                    })
+                                  }
+                                  className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                  style={{
+                                    backgroundColor: scheme.surfaceHigh,
+                                    color: scheme.onSurface,
+                                  }}
+                                />
+                              </label>
+
+                              <label className="flex flex-col gap-1">
+                                <span
+                                  className="text-[10px] font-medium"
+                                  style={{ color: scheme.onSurfaceVariant }}
+                                >
+                                  Subtitle
+                                </span>
+                                <input
+                                  type="text"
+                                  value={editingDraft.subtitle}
+                                  onChange={(e) =>
+                                    setEditingDraft({
+                                      ...editingDraft,
+                                      subtitle: e.target.value.slice(0, 96),
+                                    })
+                                  }
+                                  className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                  style={{
+                                    backgroundColor: scheme.surfaceHigh,
+                                    color: scheme.onSurface,
+                                  }}
+                                />
+                              </label>
+
+                              {editingDraft.kind === 'progress' && (
+                                <div className="flex flex-col gap-2">
+                                  <div className="flex items-center justify-between text-[10px]">
+                                    <span style={{ color: scheme.onSurfaceVariant }}>Progress</span>
+                                    <span
+                                      className="font-semibold tabular-nums"
+                                      style={{ color: scheme.primary }}
+                                    >
+                                      {editingDraft.progressPercent}% ({editingDraft.currentValue}/
+                                      {editingDraft.targetValue})
+                                    </span>
+                                  </div>
+                                  <input
+                                    type="range"
+                                    min={0}
+                                    max={100}
+                                    value={editingDraft.progressPercent}
+                                    onChange={(e) => {
+                                      const pct = Number(e.target.value);
+                                      const t = Math.max(1, editingDraft.targetValue || 100);
+                                      const cur = Math.round((pct / 100) * t);
+                                      setEditingDraft({
+                                        ...editingDraft,
+                                        progressPercent: pct,
+                                        currentValue: cur,
+                                      });
+                                    }}
+                                    className="w-full"
+                                    style={{ accentColor: scheme.primary }}
+                                  />
+                                  <div className="grid grid-cols-2 gap-2">
+                                    <label className="flex flex-col gap-1">
+                                      <span
+                                        className="text-[10px] font-medium"
+                                        style={{ color: scheme.onSurfaceVariant }}
+                                      >
+                                        Goal target
+                                      </span>
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        max={10000}
+                                        value={editingDraft.targetValue}
+                                        onChange={(e) => {
+                                          const nextTarget = Math.max(1, Number(e.target.value) || 1);
+                                          const nextCurrent = Math.min(
+                                            editingDraft.currentValue,
+                                            nextTarget
+                                          );
+                                          setEditingDraft({
+                                            ...editingDraft,
+                                            targetValue: nextTarget,
+                                            currentValue: nextCurrent,
+                                            progressPercent: Math.round(
+                                              (nextCurrent * 100) / nextTarget
+                                            ),
+                                          });
+                                        }}
+                                        className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                        style={{
+                                          backgroundColor: scheme.surfaceHigh,
+                                          color: scheme.onSurface,
+                                        }}
+                                      />
+                                    </label>
+                                    <label className="flex flex-col gap-1">
+                                      <span
+                                        className="text-[10px] font-medium"
+                                        style={{ color: scheme.onSurfaceVariant }}
+                                      >
+                                        +/− step
+                                      </span>
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        max={1000}
+                                        value={editingDraft.stepSize}
+                                        onChange={(e) =>
+                                          setEditingDraft({
+                                            ...editingDraft,
+                                            stepSize: Math.max(1, Number(e.target.value) || 1),
+                                          })
+                                        }
+                                        className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                        style={{
+                                          backgroundColor: scheme.surfaceHigh,
+                                          color: scheme.onSurface,
+                                        }}
+                                      />
+                                    </label>
+                                  </div>
+                                </div>
+                              )}
+
+                              {editingDraft.kind === 'metric' && (
+                                <div className="grid grid-cols-2 gap-2">
+                                  <label className="flex flex-col gap-1">
+                                    <span
+                                      className="text-[10px] font-medium"
+                                      style={{ color: scheme.onSurfaceVariant }}
+                                    >
+                                      Value
+                                    </span>
+                                    <input
+                                      type="text"
+                                      value={editingDraft.metricValue}
+                                      onChange={(e) =>
+                                        setEditingDraft({
+                                          ...editingDraft,
+                                          metricValue: e.target.value.slice(0, 16),
+                                        })
+                                      }
+                                      className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                      style={{
+                                        backgroundColor: scheme.surfaceHigh,
+                                        color: scheme.onSurface,
+                                      }}
+                                    />
+                                  </label>
+                                  <label className="flex flex-col gap-1">
+                                    <span
+                                      className="text-[10px] font-medium"
+                                      style={{ color: scheme.onSurfaceVariant }}
+                                    >
+                                      Unit label
+                                    </span>
+                                    <input
+                                      type="text"
+                                      value={editingDraft.metricLabel}
+                                      onChange={(e) =>
+                                        setEditingDraft({
+                                          ...editingDraft,
+                                          metricLabel: e.target.value.slice(0, 42),
+                                        })
+                                      }
+                                      className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                      style={{
+                                        backgroundColor: scheme.surfaceHigh,
+                                        color: scheme.onSurface,
+                                      }}
+                                    />
+                                  </label>
+                                </div>
+                              )}
+
+                              {editingDraft.kind === 'list' && (
+                                <label className="flex flex-col gap-1">
+                                  <span
+                                    className="text-[10px] font-medium"
+                                    style={{ color: scheme.onSurfaceVariant }}
+                                  >
+                                    Items (one per line)
+                                  </span>
+                                  <textarea
+                                    rows={3}
+                                    value={editingDraft.items.join('\n')}
+                                    onChange={(e) =>
+                                      setEditingDraft({
+                                        ...editingDraft,
+                                        items: e.target.value
+                                          .split('\n')
+                                          .map((line) => line.trim().slice(0, 70))
+                                          .filter(Boolean)
+                                          .slice(0, 6),
+                                      })
+                                    }
+                                    className="resize-none rounded-xl px-2.5 py-2 text-[11px] outline-none"
+                                    style={{
+                                      backgroundColor: scheme.surfaceHigh,
+                                      color: scheme.onSurface,
+                                    }}
+                                  />
+                                </label>
+                              )}
+
+                              <div className="flex flex-col gap-1">
+                                <span
+                                  className="text-[10px] font-medium"
+                                  style={{ color: scheme.onSurfaceVariant }}
+                                >
+                                  Corners
+                                </span>
+                                <div
+                                  className="grid grid-cols-3 gap-1 rounded-full p-1"
+                                  style={{ backgroundColor: scheme.surfaceHigh }}
+                                >
+                                  {CORNER_STYLES.map((c) => {
+                                    const active = editingDraft.cornerStyle === c.id;
+                                    return (
+                                      <button
+                                        key={c.id}
+                                        type="button"
+                                        onClick={() =>
+                                          setEditingDraft({ ...editingDraft, cornerStyle: c.id })
+                                        }
+                                        className="rounded-full py-1 text-[10px] font-semibold transition-colors"
+                                        style={{
+                                          backgroundColor: active
+                                            ? scheme.secondaryContainer
+                                            : 'transparent',
+                                          color: active
+                                            ? scheme.onSecondaryContainer
+                                            : scheme.onSurfaceVariant,
+                                        }}
+                                      >
+                                        {c.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              <div className="flex flex-col gap-1">
+                                <span
+                                  className="text-[10px] font-medium"
+                                  style={{ color: scheme.onSurfaceVariant }}
+                                >
+                                  Live data feed
+                                </span>
+                                <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
+                                  {LIVE_SOURCES.map((src) => {
+                                    const active = (editingDraft.liveSource || 'none') === src.id;
+                                    return (
+                                      <button
+                                        key={src.id}
+                                        type="button"
+                                        onClick={() =>
+                                          setEditingDraft({ ...editingDraft, liveSource: src.id })
+                                        }
+                                        className="shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-[10px] font-semibold"
+                                        style={{
+                                          backgroundColor: active
+                                            ? scheme.secondaryContainer
+                                            : scheme.surfaceHigh,
+                                          color: active
+                                            ? scheme.onSecondaryContainer
+                                            : scheme.onSurfaceVariant,
+                                        }}
+                                      >
+                                        {src.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                                {editingDraft.liveSource === 'weather' && (
+                                  <input
+                                    type="text"
+                                    value={editingDraft.liveCity || ''}
+                                    onChange={(e) =>
+                                      setEditingDraft({ ...editingDraft, liveCity: e.target.value })
+                                    }
+                                    placeholder="City name (e.g. Tokyo)"
+                                    className="mt-1 h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                    style={{
+                                      backgroundColor: scheme.surfaceHigh,
+                                      color: scheme.onSurface,
+                                    }}
+                                  />
+                                )}
+                              </div>
+
+                              <div className="flex flex-col gap-1">
+                                <span
+                                  className="text-[10px] font-medium"
+                                  style={{ color: scheme.onSurfaceVariant }}
+                                >
+                                  Color presets
+                                </span>
+                                <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEditingDraft({ ...editingDraft, colorMode: 'dynamic' })
+                                    }
+                                    className="shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold"
+                                    style={{
+                                      backgroundColor:
+                                        editingDraft.colorMode === 'dynamic'
+                                          ? scheme.primaryContainer
+                                          : scheme.surfaceHigh,
+                                      color:
+                                        editingDraft.colorMode === 'dynamic'
+                                          ? scheme.onPrimaryContainer
+                                          : scheme.onSurfaceVariant,
+                                    }}
+                                  >
+                                    Dynamic
+                                  </button>
+                                  {COLOR_PRESETS.map((preset) => {
+                                    const active =
+                                      editingDraft.colorMode === 'custom' &&
+                                      editingDraft.backgroundColor.toLowerCase() ===
+                                        preset.bg.toLowerCase();
+                                    return (
+                                      <button
+                                        key={preset.name}
+                                        type="button"
+                                        onClick={() =>
+                                          setEditingDraft({
+                                            ...editingDraft,
+                                            colorMode: 'custom',
+                                            backgroundColor: preset.bg,
+                                            textColor: preset.fg,
+                                            accentColor: preset.accent,
+                                          })
+                                        }
+                                        className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold"
+                                        style={{
+                                          backgroundColor: active
+                                            ? scheme.secondaryContainer
+                                            : scheme.surfaceHigh,
+                                          color: scheme.onSurface,
+                                          border: active
+                                            ? `1px solid ${scheme.primary}`
+                                            : '1px solid transparent',
+                                        }}
+                                      >
+                                        <span
+                                          className="h-2.5 w-2.5 rounded-full"
+                                          style={{ backgroundColor: preset.accent }}
+                                        />
+                                        {preset.name}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2 pt-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingDraft(null)}
+                                  className="inline-flex h-9 flex-[0.85] items-center justify-center rounded-full text-[11px] font-semibold"
+                                  style={{
+                                    backgroundColor: scheme.surfaceHigh,
+                                    color: scheme.onSurface,
+                                  }}
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid="apk-editor-save"
+                                  onClick={handleSaveEditor}
+                                  className="inline-flex h-9 flex-[1.3] items-center justify-center rounded-full text-[11px] font-semibold"
+                                  style={{
+                                    backgroundColor: scheme.primary,
+                                    color: scheme.onPrimary,
+                                  }}
+                                >
+                                  Save &amp; apply
+                                </button>
+                              </div>
+                            </div>
+                          </motion.div>
+                        ) : library.length === 0 ? (
                           <motion.div
                             initial={{ opacity: 0, scale: 0.95 }}
                             animate={{ opacity: 1, scale: 1 }}
@@ -1839,92 +1913,146 @@ export function AndroidAppPreview({
                           </motion.div>
                         ) : (
                           <AnimatePresence mode="popLayout" initial={false}>
-                          {library.map((item, idx) => {
-                            const isSelected = item.id === design.id;
-                            const swatchBg =
-                              item.colorMode === 'dynamic'
-                                ? scheme.primaryContainer
-                                : item.backgroundColor;
-                            const swatchDot =
-                              item.colorMode === 'dynamic'
-                                ? scheme.primary
-                                : item.accentColor;
-                            return (
-                              <motion.div
-                                key={item.id}
-                                layout
-                                initial={{ opacity: 0, y: 12, scale: 0.96 }}
-                                animate={{ opacity: 1, y: 0, scale: 1 }}
-                                exit={{ opacity: 0, x: -24, scale: 0.94 }}
-                                transition={{
-                                  ...STUDIO_SPRING,
-                                  delay: Math.min(idx * 0.035, 0.14),
-                                }}
-                                whileHover={{ y: -1 }}
-                                whileTap={{ scale: 0.985 }}
-                                data-testid={`apk-library-item-${item.id}`}
-                                className="flex items-center gap-3 rounded-3xl p-3"
-                                style={{
-                                  backgroundColor: scheme.surfaceLow,
-                                  border: `1px solid ${isSelected ? scheme.primary : `${scheme.outlineVariant}6B`}`,
-                                }}
-                              >
-                                <span
-                                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl"
-                                  style={{ backgroundColor: swatchBg }}
-                                >
-                                  <span
-                                    className="h-3.5 w-3.5 rounded-full"
-                                    style={{ backgroundColor: swatchDot }}
-                                  />
-                                </span>
-                                <div className="min-w-0 flex-1">
-                                  <div
-                                    className="truncate text-[13px] font-semibold"
-                                    style={{ color: scheme.onSurface }}
-                                  >
-                                    {item.title}
-                                  </div>
-                                  <div
-                                    className="mt-0.5 truncate text-[10px]"
-                                    style={{ color: scheme.onSurfaceVariant }}
-                                  >
-                                    {item.kind} · {item.colorMode} · {item.sizePreset}
-                                  </div>
-                                </div>
-                                <motion.button
-                                  whileTap={{ scale: 0.92 }}
-                                  transition={PILL_SPRING}
-                                  type="button"
-                                  onClick={() => {
-                                    onSelectFromLibrary(item);
-                                    switchApkTab('create');
-                                    showPhoneToast(`Active widget: ${item.title}`);
+                            {library.map((item, idx) => {
+                              const isSelected = item.id === design.id;
+                              const isAi = Boolean(item.createdByAi);
+                              const swatchBg =
+                                item.colorMode === 'dynamic'
+                                  ? scheme.primaryContainer
+                                  : item.backgroundColor;
+                              const swatchDot =
+                                item.colorMode === 'dynamic'
+                                  ? scheme.primary
+                                  : item.accentColor;
+                              return (
+                                <motion.div
+                                  key={item.id}
+                                  layout
+                                  initial={{ opacity: 0, y: 12, scale: 0.96 }}
+                                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                                  exit={{ opacity: 0, x: -24, scale: 0.94 }}
+                                  transition={{
+                                    ...STUDIO_SPRING,
+                                    delay: Math.min(idx * 0.035, 0.14),
                                   }}
-                                  className="rounded-full px-3 py-1.5 text-[11px] font-semibold"
+                                  data-testid={`apk-library-item-${item.id}`}
+                                  className="flex flex-col gap-2.5 rounded-3xl p-3.5"
                                   style={{
-                                    backgroundColor: isSelected
-                                      ? scheme.primary
-                                      : scheme.secondaryContainer,
-                                    color: isSelected
-                                      ? scheme.onPrimary
-                                      : scheme.onSecondaryContainer,
+                                    backgroundColor: scheme.surfaceLow,
+                                    border: `1px solid ${isSelected ? scheme.primary : `${scheme.outlineVariant}6B`}`,
                                   }}
                                 >
-                                  {isSelected ? 'Active' : 'Use'}
-                                </motion.button>
-                                <button
-                                  type="button"
-                                  onClick={() => onDeleteFromLibrary(item.id)}
-                                  aria-label={`Delete ${item.title}`}
-                                  className="rounded-full p-1.5 transition-opacity hover:opacity-75"
-                                  style={{ color: scheme.onSurfaceVariant }}
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                </button>
-                              </motion.div>
-                            );
-                          })}
+                                  <div className="flex items-center gap-3">
+                                    <span
+                                      className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-2xl"
+                                      style={{ backgroundColor: swatchBg }}
+                                    >
+                                      {item.imageUrl ? (
+                                        <img
+                                          src={item.imageUrl}
+                                          alt={item.title}
+                                          className="h-full w-full object-cover"
+                                        />
+                                      ) : (
+                                        <span
+                                          className="h-4 w-4 rounded-full"
+                                          style={{ backgroundColor: swatchDot }}
+                                        />
+                                      )}
+                                    </span>
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center gap-1.5">
+                                        <div
+                                          className="truncate text-[13px] font-semibold"
+                                          style={{ color: scheme.onSurface }}
+                                        >
+                                          {item.title}
+                                        </div>
+                                        <span
+                                          className="shrink-0 rounded-full px-2 py-0.5 text-[9px] font-semibold"
+                                          style={{
+                                            backgroundColor: isAi
+                                              ? scheme.primaryContainer
+                                              : scheme.surfaceHigh,
+                                            color: isAi
+                                              ? scheme.onPrimaryContainer
+                                              : scheme.onSurfaceVariant,
+                                          }}
+                                        >
+                                          {isAi ? 'AI' : 'Starter'}
+                                        </span>
+                                      </div>
+                                      <div
+                                        className="mt-0.5 truncate text-[10px]"
+                                        style={{ color: scheme.onSurfaceVariant }}
+                                      >
+                                        {item.kind} · {item.sizePreset} · {item.visualStyle || 'bento'}
+                                      </div>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => onDeleteFromLibrary(item.id)}
+                                      aria-label={`Delete ${item.title}`}
+                                      className="rounded-full p-1.5 transition-opacity hover:opacity-75"
+                                      style={{ color: scheme.onSurfaceVariant }}
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                    </button>
+                                  </div>
+
+                                  <div className="flex items-center gap-2">
+                                    <motion.button
+                                      whileTap={{ scale: 0.94 }}
+                                      transition={PILL_SPRING}
+                                      type="button"
+                                      onClick={() => {
+                                        onSelectFromLibrary(item);
+                                        showPhoneToast(`Active widget: ${item.title}`);
+                                      }}
+                                      className="rounded-full px-3.5 py-1.5 text-[11px] font-semibold"
+                                      style={{
+                                        backgroundColor: isSelected
+                                          ? scheme.primary
+                                          : scheme.secondaryContainer,
+                                        color: isSelected
+                                          ? scheme.onPrimary
+                                          : scheme.onSecondaryContainer,
+                                      }}
+                                    >
+                                      {isSelected ? 'Active' : 'Use'}
+                                    </motion.button>
+                                    {isAi && (
+                                      <motion.button
+                                        whileTap={{ scale: 0.94 }}
+                                        transition={PILL_SPRING}
+                                        type="button"
+                                        data-testid={`apk-library-edit-${item.id}`}
+                                        onClick={() => handleOpenEditor(item)}
+                                        className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold"
+                                        style={{
+                                          backgroundColor: scheme.surfaceHigh,
+                                          color: scheme.onSurface,
+                                        }}
+                                      >
+                                        <Pencil className="h-3 w-3" aria-hidden="true" />
+                                        Edit
+                                      </motion.button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onSelectFromLibrary(item);
+                                        setPhoneMode('home');
+                                      }}
+                                      className="ml-auto rounded-full px-3 py-1.5 text-[11px] font-semibold"
+                                      style={{ color: scheme.primary }}
+                                    >
+                                      Pin
+                                    </button>
+                                  </div>
+                                </motion.div>
+                              );
+                            })}
                           </AnimatePresence>
                         )}
                       </motion.div>
@@ -2680,30 +2808,77 @@ export function AndroidAppPreview({
             </div>
           </div>
 
-          {/* 2. Live Widget Fine-Tune */}
+          {/* 2. Live Widget Fine-Tune (AI-created widgets only) */}
           <div className="rounded-3xl border border-m3-outline-variant/65 bg-m3-surface-low p-5">
-            <div className="mb-4 flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-m3-on-surface">
-                Edit active widget live
-              </h2>
-              <div className="flex items-center gap-1 rounded-full bg-m3-surface-container p-0.5">
-                {CORNER_STYLES.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => onUpdateDesign({ cornerStyle: c.id })}
-                    className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                      design.cornerStyle === c.id
-                        ? 'bg-m3-primary text-m3-on-primary'
-                        : 'text-m3-on-surface-variant hover:text-m3-on-surface'
-                    }`}
-                  >
-                    {c.label}
-                  </button>
-                ))}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-m3-on-surface">
+                  Edit active widget live
+                </h2>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    design.createdByAi
+                      ? 'bg-m3-primary-container text-m3-on-primary-container'
+                      : 'bg-m3-surface-container text-m3-on-surface-variant'
+                  }`}
+                >
+                  {design.createdByAi ? 'AI' : 'Starter'}
+                </span>
               </div>
+              {design.createdByAi && (
+                <div className="flex items-center gap-1 rounded-full bg-m3-surface-container p-0.5">
+                  {CORNER_STYLES.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => onUpdateDesign({ cornerStyle: c.id })}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        design.cornerStyle === c.id
+                          ? 'bg-m3-primary text-m3-on-primary'
+                          : 'text-m3-on-surface-variant hover:text-m3-on-surface'
+                      }`}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
+            {!design.createdByAi ? (
+              <div
+                data-testid="inspector-starter-readonly"
+                className="flex flex-col gap-3 rounded-2xl border border-m3-outline-variant/60 bg-m3-surface p-4"
+              >
+                <p className="text-xs leading-relaxed text-m3-on-surface-variant">
+                  Only AI-created widgets can be customized. Generate a new widget in the phone&apos;s{' '}
+                  <span className="font-semibold text-m3-on-surface">Create</span> tab or select an AI
+                  widget in <span className="font-semibold text-m3-on-surface">Library</span> to edit it.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-medium text-m3-on-surface-variant">
+                    Test size layout:
+                  </span>
+                  {SIZES.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => {
+                        onUpdateDesign({ sizePreset: s });
+                        setPhoneMode('home');
+                      }}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums transition-colors ${
+                        design.sizePreset === s
+                          ? 'bg-m3-primary text-m3-on-primary'
+                          : 'bg-m3-surface-container text-m3-on-surface-variant hover:text-m3-on-surface'
+                      }`}
+                    >
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="flex flex-col gap-1">
                 <span className="text-[11px] font-medium text-m3-on-surface-variant">Eyebrow</span>
@@ -2937,6 +3112,7 @@ export function AndroidAppPreview({
                 </div>
               )}
             </div>
+            )}
           </div>
 
           {/* 3. Synced GitHub Repo Strip */}

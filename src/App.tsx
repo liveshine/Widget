@@ -127,9 +127,18 @@ export default function App() {
     });
   };
 
+  const handleUpdateWidgetById = (id: string, patch: Partial<WidgetDesign>) => {
+    const now = Date.now();
+    setLibrary((lib) =>
+      lib.map((item) => (item.id === id ? { ...item, ...patch, updatedAt: now } : item))
+    );
+    setActiveDesign((prev) => (prev.id === id ? { ...prev, ...patch, updatedAt: now } : prev));
+  };
+
   const handleGenerated = (design: WidgetDesign) => {
-    setActiveDesign(design);
-    setLibrary((prev) => [design, ...prev.filter((item) => item.id !== design.id)]);
+    const aiDesign: WidgetDesign = { ...design, createdByAi: true };
+    setActiveDesign(aiDesign);
+    setLibrary((prev) => [aiDesign, ...prev.filter((item) => item.id !== aiDesign.id)]);
   };
 
   const handleDelete = (id: string) => {
@@ -176,6 +185,7 @@ export default function App() {
               setThemePrefs((prev) => ({ ...prev, dynamicColor: enabled }))
             }
             onUpdateDesign={handleUpdateDesign}
+            onUpdateWidgetById={handleUpdateWidgetById}
             onSelectWallpaper={handleSelectWallpaper}
             onChangeSeed={(hex) => setThemePrefs((prev) => ({ ...prev, seed: hex }))}
             onToggleDark={() => setThemePrefs((prev) => ({ ...prev, dark: !prev.dark }))}

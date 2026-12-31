@@ -264,22 +264,28 @@ private fun MaterialWidgetCard(context: Context, design: WidgetDesign, bitmap: B
             }
 
             when (design.kind) {
-                "progress" -> ProgressBentoTemplate(design, palette, compact, square)
-                "metric" -> MetricBentoTemplate(design, palette, compact, square)
-                "clock" -> ClockBentoTemplate(context, design, palette, compact)
-                "calendar" -> CalendarBentoTemplate(design, palette, compact, tall)
-                "list" -> ChecklistBentoTemplate(design, palette, compact, tall)
-                "actions" -> ShortcutsBentoTemplate(design, palette, openIntent, wide, square)
-                "media" -> MediaTemplate(design, bitmap, palette, compact)
-                "image" -> ImageTemplate(design, bitmap, palette, compact, tall)
-                else -> TextTemplate(design, palette, compact)
+                "progress" -> ProgressBentoTemplate(design, palette, compact, square, tall)
+                "metric" -> MetricBentoTemplate(design, palette, compact, square, tall)
+                "clock" -> ClockBentoTemplate(context, design, palette, compact, square, tall)
+                "calendar" -> CalendarBentoTemplate(design, palette, compact, square, tall)
+                "list" -> ChecklistBentoTemplate(design, palette, compact, square, tall)
+                "actions" -> ShortcutsBentoTemplate(design, palette, openIntent, wide, square, tall)
+                "media" -> MediaTemplate(design, bitmap, palette, compact, square, tall)
+                "image" -> ImageTemplate(design, bitmap, palette, compact, square, tall)
+                else -> TextTemplate(design, palette, compact, square, tall)
             }
         }
     }
 }
 
 @Composable
-private fun ProgressBentoTemplate(d: WidgetDesign, p: ResolvedPalette, compact: Boolean, square: Boolean) {
+private fun ProgressBentoTemplate(
+    d: WidgetDesign,
+    p: ResolvedPalette,
+    compact: Boolean,
+    square: Boolean,
+    tall: Boolean
+) {
     val ringLabel = if (d.targetValue != 100 && d.targetValue > 0) {
         "${d.currentValue}/${d.targetValue}"
     } else {
@@ -291,14 +297,40 @@ private fun ProgressBentoTemplate(d: WidgetDesign, p: ResolvedPalette, compact: 
         accentColor = p.accentArgb,
         textColor = p.fgArgb,
         labelText = ringLabel,
-        sizePx = if (compact) 128 else 210
+        sizePx = if (compact) 128 else if (tall) 240 else 200
     )
+
+    if (square) {
+        Column(
+            modifier = GlanceModifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Image(
+                provider = ImageProvider(ringBitmap),
+                contentDescription = "${d.progressPercent}% progress",
+                modifier = GlanceModifier.width(64.dp).height(64.dp)
+            )
+            Spacer(GlanceModifier.height(6.dp))
+            Text(
+                d.title,
+                style = TextStyle(color = p.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                maxLines = 1
+            )
+            Spacer(GlanceModifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StepPillButton("−", -1, p, secondary = true)
+                Spacer(GlanceModifier.width(6.dp))
+                StepPillButton("+${d.stepSize.coerceAtLeast(1)}", 1, p, secondary = false)
+            }
+        }
+        return
+    }
 
     Row(
         modifier = GlanceModifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val ringDim = if (compact) 46.dp else if (square) 62.dp else 78.dp
+        val ringDim = if (compact) 46.dp else if (tall) 92.dp else 76.dp
         Image(
             provider = ImageProvider(ringBitmap),
             contentDescription = "${d.progressPercent}% progress",
@@ -308,8 +340,12 @@ private fun ProgressBentoTemplate(d: WidgetDesign, p: ResolvedPalette, compact: 
         Column(modifier = GlanceModifier.defaultWeight()) {
             Text(
                 d.title,
-                style = TextStyle(color = p.onSurface, fontSize = if (compact) 13.sp else 16.sp, fontWeight = FontWeight.Bold),
-                maxLines = 1
+                style = TextStyle(
+                    color = p.onSurface,
+                    fontSize = if (compact) 13.sp else if (tall) 19.sp else 16.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                maxLines = if (tall) 2 else 1
             )
             if (d.metricLabel.isNotBlank()) {
                 Text(
@@ -317,15 +353,17 @@ private fun ProgressBentoTemplate(d: WidgetDesign, p: ResolvedPalette, compact: 
                     style = TextStyle(color = p.accent, fontSize = 11.sp, fontWeight = FontWeight.Medium),
                     maxLines = 1
                 )
-            } else if (d.subtitle.isNotBlank() && !compact) {
+            }
+            if (tall && d.subtitle.isNotBlank()) {
+                Spacer(GlanceModifier.height(2.dp))
                 Text(
                     d.subtitle,
                     style = TextStyle(color = p.onSurfaceMuted, fontSize = 11.sp),
-                    maxLines = 1
+                    maxLines = 2
                 )
             }
             if (!compact) {
-                Spacer(GlanceModifier.height(8.dp))
+                Spacer(GlanceModifier.height(if (tall) 10.dp else 8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     StepPillButton("−", -1, p, secondary = true)
                     Spacer(GlanceModifier.width(6.dp))
@@ -363,7 +401,86 @@ private fun StepPillButton(label: String, delta: Int, p: ResolvedPalette, second
 }
 
 @Composable
-private fun MetricBentoTemplate(d: WidgetDesign, p: ResolvedPalette, compact: Boolean, square: Boolean) {
+private fun MetricBentoTemplate(
+    d: WidgetDesign,
+    p: ResolvedPalette,
+    compact: Boolean,
+    square: Boolean,
+    tall: Boolean
+) {
+    if (square) {
+        Column(
+            modifier = GlanceModifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                d.title.ifBlank { d.metricLabel },
+                style = TextStyle(color = p.onSurfaceMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                maxLines = 1
+            )
+            Spacer(GlanceModifier.height(4.dp))
+            Text(
+                d.metricValue.ifBlank { "—" },
+                style = TextStyle(color = p.accent, fontSize = 30.sp, fontWeight = FontWeight.Bold),
+                maxLines = 1
+            )
+            Spacer(GlanceModifier.height(4.dp))
+            Box(
+                modifier = GlanceModifier
+                    .cornerRadius(99.dp)
+                    .background(p.tileBg)
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    d.metricLabel.ifBlank { d.lastUpdated.ifBlank { "Live" } },
+                    style = TextStyle(color = p.onSurface, fontSize = 10.sp),
+                    maxLines = 1
+                )
+            }
+        }
+        return
+    }
+
+    if (tall) {
+        Column(modifier = GlanceModifier.fillMaxWidth()) {
+            Text(
+                d.title.ifBlank { d.metricLabel },
+                style = TextStyle(color = p.onSurfaceMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                maxLines = 1
+            )
+            Text(
+                d.metricValue.ifBlank { "—" },
+                style = TextStyle(color = p.accent, fontSize = 40.sp, fontWeight = FontWeight.Bold),
+                maxLines = 1
+            )
+            if (d.metricLabel.isNotBlank()) {
+                Text(d.metricLabel, style = TextStyle(color = p.onSurface, fontSize = 12.sp), maxLines = 1)
+            }
+            if (d.sparkline.size >= 2) {
+                Spacer(GlanceModifier.height(10.dp))
+                val sparkBmp = WidgetVisuals.renderSparkline(d.sparkline, p.accentArgb, widthPx = 420, heightPx = 120)
+                Box(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .cornerRadius(14.dp)
+                        .background(p.tileBg)
+                        .padding(8.dp)
+                ) {
+                    Image(
+                        provider = ImageProvider(sparkBmp),
+                        contentDescription = "Trend",
+                        contentScale = ContentScale.Fit,
+                        modifier = GlanceModifier.fillMaxWidth().height(54.dp)
+                    )
+                }
+            } else if (d.subtitle.isNotBlank()) {
+                Spacer(GlanceModifier.height(6.dp))
+                Text(d.subtitle, style = TextStyle(color = p.onSurfaceMuted, fontSize = 11.sp), maxLines = 2)
+            }
+        }
+        return
+    }
+
     Row(
         modifier = GlanceModifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -378,7 +495,7 @@ private fun MetricBentoTemplate(d: WidgetDesign, p: ResolvedPalette, compact: Bo
                 d.metricValue.ifBlank { "—" },
                 style = TextStyle(
                     color = p.accent,
-                    fontSize = if (compact) 24.sp else if (square) 30.sp else 36.sp,
+                    fontSize = if (compact) 24.sp else 36.sp,
                     fontWeight = FontWeight.Bold
                 ),
                 maxLines = 1
@@ -391,7 +508,7 @@ private fun MetricBentoTemplate(d: WidgetDesign, p: ResolvedPalette, compact: Bo
                 )
             }
         }
-        if (!compact && !square && d.sparkline.size >= 2) {
+        if (!compact && d.sparkline.size >= 2) {
             Spacer(GlanceModifier.width(10.dp))
             val sparkBmp = WidgetVisuals.renderSparkline(d.sparkline, p.accentArgb, widthPx = 280, heightPx = 96)
             Image(
@@ -412,17 +529,24 @@ private fun MetricBentoTemplate(d: WidgetDesign, p: ResolvedPalette, compact: Bo
 }
 
 @Composable
-private fun ChecklistBentoTemplate(d: WidgetDesign, p: ResolvedPalette, compact: Boolean, tall: Boolean) {
+private fun ChecklistBentoTemplate(
+    d: WidgetDesign,
+    p: ResolvedPalette,
+    compact: Boolean,
+    square: Boolean,
+    tall: Boolean
+) {
     Text(
         d.title,
-        style = TextStyle(color = p.onSurface, fontSize = if (compact) 13.sp else 15.sp, fontWeight = FontWeight.Bold),
+        style = TextStyle(color = p.onSurface, fontSize = if (compact || square) 13.sp else 15.sp, fontWeight = FontWeight.Bold),
         maxLines = 1
     )
     Spacer(GlanceModifier.height(5.dp))
     val checked = d.normalizedChecked()
     val maxRows = when {
         compact -> 1
-        tall -> 4
+        square -> 3
+        tall -> 5
         else -> 3
     }
     d.items.take(maxRows).forEachIndexed { idx, label ->
@@ -444,20 +568,20 @@ private fun ChecklistBentoTemplate(d: WidgetDesign, p: ResolvedPalette, compact:
                         actionParametersOf(WidgetActionKeys.ITEM_INDEX to idx)
                     )
                 )
-                .padding(horizontal = 9.dp, vertical = 6.dp),
+                .padding(horizontal = if (square) 7.dp else 9.dp, vertical = if (tall) 7.dp else 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Image(
                 provider = ImageProvider(iconBmp),
                 contentDescription = if (isDone) "Done" else "Not done",
-                modifier = GlanceModifier.width(18.dp).height(18.dp)
+                modifier = GlanceModifier.width(16.dp).height(16.dp)
             )
-            Spacer(GlanceModifier.width(8.dp))
+            Spacer(GlanceModifier.width(7.dp))
             Text(
                 label,
                 style = TextStyle(
                     color = if (isDone) p.onSurfaceMuted else p.onSurface,
-                    fontSize = 12.sp,
+                    fontSize = if (square) 10.sp else 12.sp,
                     textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
                 ),
                 maxLines = 1
@@ -467,9 +591,65 @@ private fun ChecklistBentoTemplate(d: WidgetDesign, p: ResolvedPalette, compact:
 }
 
 @Composable
-private fun ClockBentoTemplate(context: Context, d: WidgetDesign, p: ResolvedPalette, compact: Boolean) {
+private fun ClockBentoTemplate(
+    context: Context,
+    d: WidgetDesign,
+    p: ResolvedPalette,
+    compact: Boolean,
+    square: Boolean,
+    tall: Boolean
+) {
     val views = RemoteViews(context.packageName, R.layout.widget_clock_live)
     val today = LocalDate.now()
+    if (square) {
+        Column(
+            modifier = GlanceModifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            AndroidRemoteViews(remoteViews = views)
+            Text(
+                today.format(DateTimeFormatter.ofPattern("EEEE")),
+                style = TextStyle(color = p.onSurface, fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                maxLines = 1
+            )
+            if (d.subtitle.isNotBlank()) {
+                Spacer(GlanceModifier.height(5.dp))
+                Box(
+                    modifier = GlanceModifier
+                        .cornerRadius(99.dp)
+                        .background(p.tileBg)
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(d.subtitle, style = TextStyle(color = p.accent, fontSize = 10.sp), maxLines = 1)
+                }
+            }
+        }
+        return
+    }
+    if (tall) {
+        Column(modifier = GlanceModifier.fillMaxWidth()) {
+            AndroidRemoteViews(remoteViews = views)
+            Spacer(GlanceModifier.height(4.dp))
+            Text(
+                today.format(DateTimeFormatter.ofPattern("EEEE, d MMMM")),
+                style = TextStyle(color = p.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium),
+                maxLines = 1
+            )
+            if (d.subtitle.isNotBlank()) {
+                Spacer(GlanceModifier.height(10.dp))
+                Box(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .cornerRadius(14.dp)
+                        .background(p.tileBg)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(d.subtitle, style = TextStyle(color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium), maxLines = 2)
+                }
+            }
+        }
+        return
+    }
     Row(
         modifier = GlanceModifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -500,8 +680,54 @@ private fun ClockBentoTemplate(context: Context, d: WidgetDesign, p: ResolvedPal
 }
 
 @Composable
-private fun CalendarBentoTemplate(d: WidgetDesign, p: ResolvedPalette, compact: Boolean, tall: Boolean) {
+private fun CalendarBentoTemplate(
+    d: WidgetDesign,
+    p: ResolvedPalette,
+    compact: Boolean,
+    square: Boolean,
+    tall: Boolean
+) {
     val today = LocalDate.now()
+    if (square) {
+        Column(
+            modifier = GlanceModifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = GlanceModifier
+                    .cornerRadius(16.dp)
+                    .background(p.accent)
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        today.format(DateTimeFormatter.ofPattern("EEE")).uppercase(),
+                        style = TextStyle(color = p.onAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        today.dayOfMonth.toString(),
+                        style = TextStyle(color = p.onAccent, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                    )
+                }
+            }
+            Spacer(GlanceModifier.height(6.dp))
+            Box(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .cornerRadius(10.dp)
+                    .background(p.tileBg)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    d.items.firstOrNull() ?: d.subtitle.ifBlank { today.format(DateTimeFormatter.ofPattern("MMMM yyyy")) },
+                    style = TextStyle(color = p.onSurface, fontSize = 10.sp),
+                    maxLines = 1
+                )
+            }
+        }
+        return
+    }
     Row(
         modifier = GlanceModifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -510,7 +736,7 @@ private fun CalendarBentoTemplate(d: WidgetDesign, p: ResolvedPalette, compact: 
             modifier = GlanceModifier
                 .cornerRadius(16.dp)
                 .background(p.accent)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = if (tall) 16.dp else 12.dp, vertical = if (tall) 10.dp else 8.dp),
             contentAlignment = Alignment.Center
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -520,13 +746,13 @@ private fun CalendarBentoTemplate(d: WidgetDesign, p: ResolvedPalette, compact: 
                 )
                 Text(
                     today.dayOfMonth.toString(),
-                    style = TextStyle(color = p.onAccent, fontSize = if (compact) 20.sp else 26.sp, fontWeight = FontWeight.Bold)
+                    style = TextStyle(color = p.onAccent, fontSize = if (compact) 20.sp else if (tall) 30.sp else 26.sp, fontWeight = FontWeight.Bold)
                 )
             }
         }
         Spacer(GlanceModifier.width(10.dp))
         Column(modifier = GlanceModifier.defaultWeight()) {
-            val maxItems = if (compact) 1 else if (tall) 3 else 2
+            val maxItems = if (compact) 1 else if (tall) 4 else 2
             d.items.take(maxItems).forEachIndexed { idx, item ->
                 if (idx > 0) Spacer(GlanceModifier.height(4.dp))
                 Box(
@@ -534,9 +760,9 @@ private fun CalendarBentoTemplate(d: WidgetDesign, p: ResolvedPalette, compact: 
                         .fillMaxWidth()
                         .cornerRadius(10.dp)
                         .background(p.tileBg)
-                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                        .padding(horizontal = 8.dp, vertical = if (tall) 7.dp else 5.dp)
                 ) {
-                    Text(item, style = TextStyle(color = p.onSurface, fontSize = 11.sp), maxLines = 1)
+                    Text(item, style = TextStyle(color = p.onSurface, fontSize = if (tall) 12.sp else 11.sp), maxLines = 1)
                 }
             }
             if (d.items.isEmpty()) {
@@ -560,16 +786,17 @@ private fun ShortcutsBentoTemplate(
     p: ResolvedPalette,
     fallbackIntent: Intent,
     wide: Boolean,
-    square: Boolean
+    square: Boolean,
+    tall: Boolean
 ) {
     Text(
         d.title,
-        style = TextStyle(color = p.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold),
+        style = TextStyle(color = p.onSurface, fontSize = if (square) 13.sp else 14.sp, fontWeight = FontWeight.Bold),
         maxLines = 1
     )
     Spacer(GlanceModifier.height(7.dp))
     val list = d.actions.ifEmpty { listOf(WidgetAction(d.buttonLabel, d.url)) }.take(if (square) 2 else 4)
-    val rows = if (wide && list.size > 2) list.chunked(2) else listOf(list)
+    val rows = if (square) list.map { listOf(it) } else if (wide && list.size > 2) list.chunked(2) else listOf(list)
     rows.forEachIndexed { rIdx, rowItems ->
         if (rIdx > 0) Spacer(GlanceModifier.height(6.dp))
         Row(modifier = GlanceModifier.fillMaxWidth()) {
@@ -586,14 +813,14 @@ private fun ShortcutsBentoTemplate(
                         .cornerRadius(14.dp)
                         .background(if (rIdx == 0 && cIdx == 0) p.accent else p.tileBg)
                         .clickable(actionStartActivity(intent))
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                        .padding(horizontal = 12.dp, vertical = if (tall) 13.dp else 9.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
                     Text(
                         "${action.label} ↗",
                         style = TextStyle(
                             color = if (rIdx == 0 && cIdx == 0) p.onAccent else p.onSurface,
-                            fontSize = 12.sp,
+                            fontSize = if (tall) 13.sp else 12.sp,
                             fontWeight = FontWeight.Bold
                         ),
                         maxLines = 1
@@ -605,10 +832,35 @@ private fun ShortcutsBentoTemplate(
 }
 
 @Composable
-private fun MediaTemplate(d: WidgetDesign, bitmap: Bitmap?, p: ResolvedPalette, compact: Boolean) {
+private fun MediaTemplate(
+    d: WidgetDesign,
+    bitmap: Bitmap?,
+    p: ResolvedPalette,
+    compact: Boolean,
+    square: Boolean,
+    tall: Boolean
+) {
+    if (square) {
+        Column(
+            modifier = GlanceModifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (bitmap != null) {
+                Image(
+                    provider = ImageProvider(bitmap),
+                    contentDescription = d.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = GlanceModifier.width(64.dp).height(64.dp).cornerRadius(14.dp)
+                )
+                Spacer(GlanceModifier.height(6.dp))
+            }
+            Text(d.title, style = TextStyle(color = p.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+        }
+        return
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (bitmap != null) {
-            val dim = if (compact) 44.dp else 62.dp
+            val dim = if (compact) 44.dp else if (tall) 88.dp else 62.dp
             Image(
                 provider = ImageProvider(bitmap),
                 contentDescription = d.title,
@@ -618,22 +870,32 @@ private fun MediaTemplate(d: WidgetDesign, bitmap: Bitmap?, p: ResolvedPalette, 
             Spacer(GlanceModifier.width(12.dp))
         }
         Column {
-            Text(d.title, style = TextStyle(color = p.onSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+            Text(d.title, style = TextStyle(color = p.onSurface, fontSize = if (tall) 18.sp else 15.sp, fontWeight = FontWeight.Bold), maxLines = 1)
             if (d.subtitle.isNotBlank()) {
-                Text(d.subtitle, style = TextStyle(color = p.onSurfaceMuted, fontSize = 11.sp), maxLines = 2)
+                Text(d.subtitle, style = TextStyle(color = p.onSurfaceMuted, fontSize = 11.sp), maxLines = if (tall) 3 else 2)
             }
         }
     }
 }
 
 @Composable
-private fun ImageTemplate(d: WidgetDesign, bitmap: Bitmap?, p: ResolvedPalette, compact: Boolean, tall: Boolean) {
+private fun ImageTemplate(
+    d: WidgetDesign,
+    bitmap: Bitmap?,
+    p: ResolvedPalette,
+    compact: Boolean,
+    square: Boolean,
+    tall: Boolean
+) {
     if (bitmap != null && !compact) {
         Image(
             provider = ImageProvider(bitmap),
             contentDescription = d.title,
             contentScale = ContentScale.Crop,
-            modifier = GlanceModifier.fillMaxWidth().height(if (tall) 108.dp else 72.dp).cornerRadius(16.dp)
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .height(if (tall) 128.dp else if (square) 78.dp else 72.dp)
+                .cornerRadius(16.dp)
         )
         Spacer(GlanceModifier.height(6.dp))
     }
@@ -644,11 +906,29 @@ private fun ImageTemplate(d: WidgetDesign, bitmap: Bitmap?, p: ResolvedPalette, 
 }
 
 @Composable
-private fun TextTemplate(d: WidgetDesign, p: ResolvedPalette, compact: Boolean) {
-    Text(d.title, style = TextStyle(color = p.onSurface, fontSize = if (compact) 15.sp else 19.sp, fontWeight = FontWeight.Bold), maxLines = 2)
+private fun TextTemplate(
+    d: WidgetDesign,
+    p: ResolvedPalette,
+    compact: Boolean,
+    square: Boolean,
+    tall: Boolean
+) {
+    Text(
+        d.title,
+        style = TextStyle(
+            color = p.onSurface,
+            fontSize = if (compact) 15.sp else if (square) 16.sp else if (tall) 22.sp else 19.sp,
+            fontWeight = FontWeight.Bold
+        ),
+        maxLines = if (tall) 3 else 2
+    )
     if (d.subtitle.isNotBlank()) {
         Spacer(GlanceModifier.height(3.dp))
-        Text(d.subtitle, style = TextStyle(color = p.onSurfaceMuted, fontSize = if (compact) 11.sp else 12.sp), maxLines = if (compact) 1 else 2)
+        Text(
+            d.subtitle,
+            style = TextStyle(color = p.onSurfaceMuted, fontSize = if (compact) 11.sp else 12.sp),
+            maxLines = if (compact) 1 else if (tall) 3 else 2
+        )
     }
 }
 

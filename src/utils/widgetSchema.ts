@@ -63,6 +63,7 @@ export interface WidgetDesign {
   lastUpdated: string;
   actions: WidgetAction[];
   designNotes?: string;
+  createdByAi?: boolean;
   updatedAt: number;
 }
 
@@ -397,6 +398,7 @@ export function sanitizeWidgetDesign(
     sizePreset?: WidgetSize;
     colorMode?: ColorMode;
     id?: string;
+    createdByAi?: boolean;
   } = {}
 ): WidgetDesign {
   const sourceUrl = (options.sourceUrl ?? raw.url ?? '').trim();
@@ -536,6 +538,7 @@ export function sanitizeWidgetDesign(
     lastUpdated: (raw.lastUpdated ?? '').trim().slice(0, 24),
     actions,
     designNotes: typeof raw.designNotes === 'string' ? raw.designNotes.trim().slice(0, 160) : undefined,
+    createdByAi: options.createdByAi ?? Boolean(raw.createdByAi),
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
   };
 }

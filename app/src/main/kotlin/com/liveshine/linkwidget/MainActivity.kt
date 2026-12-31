@@ -3,6 +3,7 @@ package com.liveshine.linkwidget
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -29,6 +30,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -52,9 +54,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
@@ -107,11 +113,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -431,8 +440,8 @@ private fun WidgetStudioApp(
                 onColorModeChange = { colorMode = it },
                 imageUri = imageUri,
                 onPickImage = { imagePicker.launch(arrayOf("image/*")) },
+                onClearImage = { imageUri = "" },
                 isGenerating = isGenerating,
-                latest = latest,
                 onGenerate = {
                     val key = ApiKeyVault.read(context)
                     if (key.isNullOrBlank()) {
@@ -464,7 +473,7 @@ private fun WidgetStudioApp(
                                         effort = activeEffort
                                     )
                                     val cachedPath = WidgetImageCache.cacheIfNeeded(context, outcome.design)
-                                    outcome.design.copy(cachedImagePath = cachedPath) to outcome.usedModel
+                                    outcome.design.copy(cachedImagePath = cachedPath, createdByAi = true) to outcome.usedModel
                                 }
                                 if (usedModel != activeModel) {
                                     activeModel = usedModel
@@ -478,7 +487,8 @@ private fun WidgetStudioApp(
                                 LinkGlanceWidget().updateAll(context)
                                 latest = result
                                 recent = WidgetPreferences.getRecent(context)
-                                snackbar.showSnackbar("Created ${result.title}")
+                                tab = 1
+                                snackbar.showSnackbar("Created ${result.title} — tap Edit to customize")
                             } catch (e: Exception) {
                                 snackbar.showSnackbar(e.message ?: "Generation failed.")
                             } finally {
@@ -486,28 +496,36 @@ private fun WidgetStudioApp(
                             }
                         }
                     }
+                }
+            )
+
+            1 -> LibraryScreen(
+                padding = innerPadding,
+                designs = recent,
+                activeId = latest?.id,
+                onSelect = { design ->
+                    latest = design
+                    WidgetPreferences.saveLatest(context, design)
+                    scope.launch {
+                        LinkGlanceWidget().updateAll(context)
+                        snackbar.showSnackbar("Active widget: ${design.title}")
+                    }
                 },
-                onApplyCustomDesign = { edited ->
-                    WidgetPreferences.saveLatest(context, edited)
-                    latest = edited
+                onSaveEdited = { edited ->
+                    WidgetPreferences.updateWidgetAndLibrary(context, -1, edited)
+                    if (latest?.id == edited.id) latest = edited
                     recent = WidgetPreferences.getRecent(context)
                     scope.launch {
                         LinkGlanceWidget().updateAll(context)
                         snackbar.showSnackbar("Saved changes to ${edited.title}")
                     }
                 },
-                onQuickUpdate = { updated ->
-                    WidgetPreferences.updateWidgetAndLibrary(context, -1, updated)
-                    latest = updated
-                    recent = WidgetPreferences.getRecent(context)
-                    scope.launch { LinkGlanceWidget().updateAll(context) }
-                },
                 onRefreshLive = { target ->
                     scope.launch {
                         try {
                             val refreshed = LiveFeedClient.refreshDesign(target)
                             WidgetPreferences.updateWidgetAndLibrary(context, -1, refreshed)
-                            latest = refreshed
+                            if (latest?.id == refreshed.id) latest = refreshed
                             recent = WidgetPreferences.getRecent(context)
                             LinkGlanceWidget().updateAll(context)
                             snackbar.showSnackbar("Synced ${refreshed.title}")
@@ -516,31 +534,21 @@ private fun WidgetStudioApp(
                         }
                     }
                 },
-                onPin = {
+                onPin = { target ->
+                    WidgetPreferences.saveLatest(context, target)
+                    latest = target
+                    scope.launch { LinkGlanceWidget().updateAll(context) }
                     val mgr = AppWidgetManager.getInstance(context)
                     if (Build.VERSION.SDK_INT >= 26 && mgr.isRequestPinAppWidgetSupported) {
                         mgr.requestPinAppWidget(ComponentName(context, GlanceWidgetReceiver::class.java), null, null)
                     } else {
                         scope.launch { snackbar.showSnackbar("Long-press home screen → Widgets → Widget Studio") }
                     }
-                }
-            )
-
-            1 -> LibraryScreen(
-                padding = innerPadding,
-                designs = recent,
-                onSelect = { design ->
-                    latest = design
-                    WidgetPreferences.saveLatest(context, design)
-                    scope.launch {
-                        LinkGlanceWidget().updateAll(context)
-                        snackbar.showSnackbar("Active widget switched to ${design.title}")
-                    }
-                    tab = 0
                 },
                 onDelete = { design ->
                     WidgetPreferences.deleteRecent(context, design.id)
                     recent = WidgetPreferences.getRecent(context)
+                    if (latest?.id == design.id) latest = recent.firstOrNull()
                 },
                 onRestoreExamples = {
                     val examples = WidgetPreferences.restoreExamples(context)
@@ -673,6 +681,41 @@ private fun StudioCard(
 }
 
 @Composable
+private fun rememberWidgetBitmap(design: WidgetDesign): Bitmap? {
+    val context = LocalContext.current
+    var bitmap by remember(design.id, design.cachedImagePath, design.imageUri, design.imageUrl) {
+        mutableStateOf<Bitmap?>(null)
+    }
+    LaunchedEffect(design.id, design.cachedImagePath, design.imageUri, design.imageUrl) {
+        val hasSource = design.cachedImagePath.isNotBlank() ||
+            design.imageUri.isNotBlank() ||
+            design.imageUrl.isNotBlank()
+        bitmap = if (hasSource) {
+            withContext(Dispatchers.IO) { WidgetImageCache.loadBitmap(context, design) }
+        } else {
+            null
+        }
+    }
+    return bitmap
+}
+
+@Composable
+private fun rememberUriBitmap(rawUri: String): Bitmap? {
+    val context = LocalContext.current
+    var bitmap by remember(rawUri) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(rawUri) {
+        bitmap = if (rawUri.isBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                WidgetImageCache.loadBitmap(context, WidgetDesign(title = "thumb", subtitle = "", imageUri = rawUri))
+            }
+        }
+    }
+    return bitmap
+}
+
+@Composable
 private fun CreateScreen(
     padding: PaddingValues,
     availableUpdate: AppUpdate?,
@@ -694,26 +737,28 @@ private fun CreateScreen(
     onColorModeChange: (String) -> Unit,
     imageUri: String,
     onPickImage: () -> Unit,
+    onClearImage: () -> Unit,
     isGenerating: Boolean,
-    latest: WidgetDesign?,
-    onGenerate: () -> Unit,
-    onApplyCustomDesign: (WidgetDesign) -> Unit,
-    onQuickUpdate: (WidgetDesign) -> Unit,
-    onRefreshLive: (WidgetDesign) -> Unit,
-    onPin: () -> Unit
+    onGenerate: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    var showCustomizer by remember { mutableStateOf(false) }
-    var draftEdit by remember { mutableStateOf<WidgetDesign?>(null) }
     var promptGoal by remember { mutableStateOf<String?>(null) }
-    var promptTone by remember { mutableStateOf("Bento") }
-    var showOptionalLink by remember { mutableStateOf(url.isNotBlank()) }
+    var showMoreOptions by remember { mutableStateOf(false) }
+    val selectedThumb = rememberUriBitmap(imageUri)
 
     val templates = listOf("auto", "progress", "list", "metric", "clock", "calendar", "actions")
     val sizes = listOf("2x1", "2x2", "4x2", "4x3")
     val colorModes = listOf(
         Triple(WidgetDesign.COLOR_DYNAMIC, "Dynamic", Icons.Rounded.Palette),
         Triple(WidgetDesign.COLOR_AI, "AI palette", Icons.Rounded.AutoAwesome)
+    )
+    val goals = listOf(
+        Triple("Habit ring", "progress", "Interactive Bento habit ring tracking 8 glasses a day, starting at 5/8 with −/+ buttons"),
+        Triple("Checklist", "list", "Interactive Bento checklist with 4 concise daily tasks that can be ticked on the home screen"),
+        Triple("Live weather", "metric", "Glass live weather widget with Open-Meteo temperature, condition, and trend sparkline"),
+        Triple("Live crypto", "metric", "Glass live Bitcoin price widget showing BTC/USD, 24h change, and sparkline"),
+        Triple("Calm clock", "clock", "Minimal Bento digital clock with a calm focus window chip"),
+        Triple("Link grid", "actions", "Bold Bento 2x2 shortcut hub with 4 quick-launch tiles")
     )
 
     val fieldColors = TextFieldDefaults.colors(
@@ -730,6 +775,14 @@ private fun CreateScreen(
         focusedLeadingIconColor = scheme.onSurfaceVariant,
         unfocusedLeadingIconColor = scheme.onSurfaceVariant
     )
+
+    val extraSummary = buildString {
+        append(sizePreset)
+        append(" · ")
+        append(if (colorMode == WidgetDesign.COLOR_DYNAMIC) "Dynamic" else "AI palette")
+        if (template != "auto") append(" · ${template.replaceFirstChar { it.uppercase() }}")
+        if (imageUri.isNotBlank()) append(" · Image")
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -801,445 +854,301 @@ private fun CreateScreen(
                                 Text("Later", fontWeight = FontWeight.SemiBold)
                             }
                         }
-                        Text(
-                            "If Android shows \"package conflicts\", uninstall once and install the latest signed release APK.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = scheme.onSurfaceVariant
-                        )
                     }
                 }
             }
         }
 
-        // Live Widget Preview Card — always shown so fresh installs look rich immediately
+        // Clean, uncluttered 3-step creation flow (no preview card, no Customize button)
         item {
-            val currentDraft = draftEdit
-            val activePreview = if (showCustomizer && currentDraft != null) currentDraft else latest
-            val previewKind = if (activePreview != null && (showCustomizer || template == "auto")) {
-                activePreview.kind
-            } else if (template == "auto") {
-                "progress"
-            } else {
-                template
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
+                Text(
+                    "New AI widget",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                    color = scheme.onSurface
+                )
+                Text(
+                    "Pick a starter or describe what you want. You can edit AI widgets later in Library.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant
+                )
             }
-            val effectiveColorMode = if (showCustomizer && currentDraft != null) {
-                currentDraft.colorMode
-            } else {
-                colorMode
-            }
-            val previewBadge = if (showCustomizer && currentDraft != null) {
-                "Editing · ${currentDraft.kind} · ${currentDraft.sizePreset}"
-            } else if (latest != null) {
-                "Latest · ${latest.kind} · $sizePreset"
-            } else {
-                "Preview · $previewKind · $sizePreset"
-            }
+        }
 
-            StudioCard {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+        // Step 1: Quick starter chips
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(goals) { (label, kindHint, basePrompt) ->
+                    val selected = promptGoal == label
+                    Surface(
+                        onClick = {
+                            promptGoal = label
+                            onTemplateSelect(kindHint)
+                            onPromptChange(basePrompt)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) scheme.primaryContainer else scheme.surfaceContainerLow,
+                        contentColor = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) scheme.primary.copy(alpha = 0.55f) else scheme.outlineVariant.copy(alpha = 0.45f)
+                        )
                     ) {
                         Text(
-                            previewBadge,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = scheme.primary,
+                            label,
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Surface(
-                                onClick = {
-                                    if (!showCustomizer) {
-                                        val seedKind = if (latest != null) latest.kind else if (template == "auto") "progress" else template
-                                        draftEdit = latest ?: WidgetDesign(
-                                            url = url.trim(),
-                                            title = prompt.trim().take(36).ifBlank {
-                                                when (seedKind) {
-                                                    "metric" -> "Daily focus"
-                                                    "clock" -> "Morning glance"
-                                                    "calendar" -> "Up next today"
-                                                    "list" -> "Quick checklist"
-                                                    "actions" -> "Quick shortcuts"
-                                                    else -> "Study sprint"
-                                                }
-                                            },
-                                            subtitle = if (seedKind == "progress") "Tap Customize to adjust anytime" else "Clean Material 3 widget",
-                                            buttonLabel = "Open",
-                                            colorMode = colorMode,
-                                            sizePreset = sizePreset,
-                                            kind = seedKind,
-                                            eyebrow = seedKind.replaceFirstChar { it.uppercase() },
-                                            metricValue = "4.2h",
-                                            metricLabel = "Focus today",
-                                            progressPercent = 68,
-                                            items = if (seedKind == "list") listOf("Review notes", "Finish chapter 4", "Prep slides") else emptyList()
-                                        )
-                                        showCustomizer = true
-                                    } else {
-                                        showCustomizer = false
-                                    }
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (showCustomizer) scheme.primary else scheme.surfaceContainerHigh,
-                                contentColor = if (showCustomizer) scheme.onPrimary else scheme.onSurface
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(13.dp))
-                                    Text(
-                                        if (showCustomizer) "Done" else "Customize",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                            Surface(
-                                onClick = onPin,
-                                shape = RoundedCornerShape(999.dp),
-                                color = scheme.secondaryContainer,
-                                contentColor = scheme.onSecondaryContainer
-                            ) {
-                                Text(
-                                    "Pin",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
                     }
-
-                    MiniWidgetCanvas(
-                        latest = activePreview,
-                        draftPrompt = prompt,
-                        draftUrl = url,
-                        previewKind = previewKind,
-                        colorMode = effectiveColorMode,
-                        onQuickUpdate = { updated ->
-                            if (showCustomizer) draftEdit = updated
-                            onQuickUpdate(updated)
-                        },
-                        onRefreshLive = onRefreshLive
-                    )
                 }
             }
         }
 
-        // Zero-AI On-Device Widget Customizer Card with spring expand/collapse
-        item(key = "customizer_panel") {
-            val activeDraft = draftEdit
-            AnimatedVisibility(
-                visible = showCustomizer && activeDraft != null,
-                enter = expandVertically(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                ) + fadeIn(animationSpec = tween(220)),
-                exit = shrinkVertically(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMedium
-                    )
-                ) + fadeOut(animationSpec = tween(160))
-            ) {
-                if (activeDraft != null) {
-                    CustomizeWidgetCard(
-                        design = activeDraft,
-                        onChange = { draftEdit = it },
-                        onApply = {
-                            val updated = draftEdit ?: activeDraft
-                            onApplyCustomDesign(updated)
-                            onColorModeChange(updated.colorMode)
-                            onSizeChange(updated.sizePreset)
-                            showCustomizer = false
-                        },
-                        onCancel = { showCustomizer = false }
-                    )
-                }
-            }
-        }
-
-        // Tonal Composer Card (Interactive Presets + Prompt + Collapsible Optional Link)
+        // Step 2: Prompt box + optional attached image chip + collapsed More options
         item {
             StudioCard {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "Style presets",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = scheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Medium
-                        )
-                        val goals = listOf(
-                            Triple("Habit ring", "progress", "Create an interactive Bento habit ring widget with target 8 glasses, current 5, step +1, and clean −/+ controls"),
-                            Triple("Checklist", "list", "Create an interactive Bento checklist widget with 4 concise daily tasks that can be ticked off on the home screen"),
-                            Triple("Live weather", "metric", "Create a Glass live weather widget with Open-Meteo temperature, condition label, and hourly trend sparkline"),
-                            Triple("Live crypto", "metric", "Create a Glass live Bitcoin price widget showing BTC/USD, 24h change, and sparkline trend"),
-                            Triple("Calm clock", "clock", "Create a calm Bento digital clock widget with a clean focus window chip"),
-                            Triple("Link grid", "actions", "Create a bold Bento 2x2 shortcut hub widget with 4 high-contrast launcher tiles")
-                        )
-                        val tones = listOf("Bento", "Glass", "Bold", "Minimal")
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(goals) { (label, kindHint, basePrompt) ->
-                                val selected = promptGoal == label
-                                Surface(
-                                    onClick = {
-                                        promptGoal = label
-                                        onTemplateSelect(kindHint)
-                                        onPromptChange("$basePrompt. Visual style: ${promptTone.lowercase()}.")
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
-                                    contentColor = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
-                                ) {
-                                    Text(
-                                        label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            tones.forEach { tone ->
-                                val active = promptTone == tone
-                                Surface(
-                                    onClick = {
-                                        promptTone = tone
-                                        val g = goals.firstOrNull { it.first == promptGoal }
-                                        if (g != null) {
-                                            onPromptChange("${g.third}. Visual style: ${tone.lowercase()}.")
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (active) scheme.secondaryContainer else Color.Transparent,
-                                    contentColor = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                                    border = if (active) null else BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f))
-                                ) {
-                                    Text(
-                                        tone,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    TextField(
+                        value = prompt,
+                        onValueChange = {
+                            onPromptChange(it)
+                            if (it.isBlank()) promptGoal = null
+                        },
+                        placeholder = {
+                            Text(
+                                "e.g. Daily water tracker 5/8, Tokyo weather, or 4 tasks…",
+                                fontSize = 14.sp
+                            )
+                        },
+                        minLines = 3,
+                        maxLines = 6,
+                        shape = RoundedCornerShape(18.dp),
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            "Describe your widget",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = scheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Medium
-                        )
-                        TextField(
-                            value = prompt,
-                            onValueChange = onPromptChange,
-                            placeholder = {
-                                Text(
-                                    "Pick a preset above or describe a habit ring, checklist, or live feed…",
-                                    fontSize = 13.sp
-                                )
-                            },
-                            minLines = 3,
-                            maxLines = 5,
-                            shape = RoundedCornerShape(16.dp),
-                            colors = fieldColors,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-
-                    TextButton(
-                        onClick = { showOptionalLink = !showOptionalLink },
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                        modifier = Modifier.height(30.dp)
-                    ) {
-                        Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            if (showOptionalLink) "Hide optional link" else "Add optional link",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-
-                    AnimatedVisibility(visible = showOptionalLink) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    if (imageUri.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = scheme.surfaceContainerHigh,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            TextField(
-                                value = url,
-                                onValueChange = onUrlChange,
-                                placeholder = { Text("https://example.com", fontSize = 13.sp) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(16.dp),
-                                colors = fieldColors,
-                                modifier = Modifier.weight(1f)
-                            )
-                            FilledTonalButton(
-                                onClick = onFetchLink,
-                                enabled = !isFetchingLink,
-                                shape = RoundedCornerShape(16.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                modifier = Modifier.height(52.dp)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                if (isFetchingLink) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp
+                                if (selectedThumb != null) {
+                                    Image(
+                                        bitmap = selectedThumb.asImageBitmap(),
+                                        contentDescription = "Selected widget image",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp))
                                     )
                                 } else {
-                                    Text("Fetch", fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Tonal Style & Layout Options Card
-        item {
-            StudioCard {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "Template",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = scheme.onSurface,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(templates) { kind ->
-                                val selected = template == kind
-                                Surface(
-                                    onClick = { onTemplateSelect(kind) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHigh,
-                                    contentColor = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        if (selected) {
-                                            Icon(
-                                                Icons.Rounded.Check,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                        }
-                                        Text(
-                                            kind.replaceFirstChar { it.uppercase() },
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "Size",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = scheme.onSurface,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(scheme.surfaceContainerHigh)
-                                .padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            sizes.forEach { s ->
-                                val active = sizePreset == s
-                                Surface(
-                                    onClick = { onSizeChange(s) },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (active) scheme.secondaryContainer else Color.Transparent,
-                                    contentColor = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f)
-                                ) {
                                     Box(
-                                        modifier = Modifier.padding(vertical = 8.dp),
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(scheme.primaryContainer),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text(
-                                            s,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
+                                        Icon(Icons.Rounded.Image, contentDescription = null, tint = scheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
                                     }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Image attached", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                    Text("Will be saved with this widget", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                                }
+                                IconButton(onClick = onClearImage, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Remove image", modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "Color source",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = scheme.onSurface,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                    // Collapsed options toggle
+                    Surface(
+                        onClick = { showMoreOptions = !showMoreOptions },
+                        shape = RoundedCornerShape(14.dp),
+                        color = scheme.surfaceContainerHigh
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(scheme.surfaceContainerHigh)
-                                .padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            colorModes.forEach { (key, label, icon) ->
-                                val active = colorMode == key
-                                Surface(
-                                    onClick = { onColorModeChange(key) },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (active) scheme.secondaryContainer else Color.Transparent,
-                                    contentColor = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Tune, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(16.dp))
+                                Text(
+                                    "More options",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = scheme.onSurface
+                                )
+                                Text(
+                                    extraSummary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                if (showMoreOptions) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = showMoreOptions,
+                        enter = expandVertically(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        ) + fadeIn(animationSpec = tween(180)),
+                        exit = shrinkVertically(animationSpec = tween(160)) + fadeOut(animationSpec = tween(120))
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Size", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(scheme.surfaceContainerHigh)
+                                        .padding(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
+                                    sizes.forEach { s ->
+                                        val active = sizePreset == s
+                                        Surface(
+                                            onClick = { onSizeChange(s) },
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (active) scheme.secondaryContainer else Color.Transparent,
+                                            contentColor = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Box(modifier = Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                                Text(s, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Color source", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(scheme.surfaceContainerHigh)
+                                        .padding(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    colorModes.forEach { (key, label, icon) ->
+                                        val active = colorMode == key
+                                        Surface(
+                                            onClick = { onColorModeChange(key) },
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (active) scheme.secondaryContainer else Color.Transparent,
+                                            contentColor = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center
+                                            ) {
+                                                Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Template", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(templates) { kind ->
+                                        val selected = template == kind
+                                        Surface(
+                                            onClick = { onTemplateSelect(kind) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                                            contentColor = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                if (selected) Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(13.dp))
+                                                Text(kind.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Image & optional link", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                                FilledTonalButton(
+                                    onClick = onPickImage,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = scheme.surfaceContainerHigh,
+                                        contentColor = scheme.onSurface
+                                    ),
+                                    modifier = Modifier.fillMaxWidth().height(44.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (imageUri.isBlank()) "Choose image from gallery" else "Change attached image", fontWeight = FontWeight.SemiBold)
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    TextField(
+                                        value = url,
+                                        onValueChange = onUrlChange,
+                                        placeholder = { Text("https://example.com (optional)", fontSize = 13.sp) },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = fieldColors,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    FilledTonalButton(
+                                        onClick = onFetchLink,
+                                        enabled = !isFetchingLink,
+                                        shape = RoundedCornerShape(14.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(50.dp)
                                     ) {
-                                        Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
+                                        if (isFetchingLink) {
+                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        } else {
+                                            Text("Fetch", fontWeight = FontWeight.SemiBold)
+                                        }
                                     }
                                 }
                             }
@@ -1249,55 +1158,38 @@ private fun CreateScreen(
             }
         }
 
-        // Primary Action Row
+        // Step 3: High-contrast Generate button with visible progress spinner + text
         item {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Button(
+                onClick = onGenerate,
+                enabled = !isGenerating,
+                shape = RoundedCornerShape(28.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = scheme.primary,
+                    contentColor = scheme.onPrimary,
+                    disabledContainerColor = scheme.primary.copy(alpha = 0.88f),
+                    disabledContentColor = scheme.onPrimary
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp)
+                    .height(54.dp)
             ) {
-                FilledTonalButton(
-                    onClick = onPickImage,
-                    shape = RoundedCornerShape(26.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = scheme.surfaceContainerHigh,
-                        contentColor = scheme.onSurface
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp)
-                ) {
-                    Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        if (imageUri.isBlank()) "Image" else "Image set",
-                        fontWeight = FontWeight.SemiBold
+                if (isGenerating) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.2.dp,
+                        color = scheme.onPrimary
                     )
-                }
-                Button(
-                    onClick = onGenerate,
-                    enabled = !isGenerating,
-                    shape = RoundedCornerShape(26.dp),
-                    modifier = Modifier
-                        .weight(1.45f)
-                        .height(52.dp)
-                ) {
-                    if (isGenerating) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = scheme.onPrimary
-                        )
-                    } else {
-                        Icon(
-                            Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Generate widget", fontWeight = FontWeight.SemiBold)
-                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text("Generating…", fontWeight = FontWeight.SemiBold, color = scheme.onPrimary)
+                } else {
+                    Icon(
+                        Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Generate widget", fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -1347,24 +1239,8 @@ private fun MiniWidgetCanvas(
     val onAccentColor by animateColorAsState(targetValue = targetOnAccent, animationSpec = colorSpring, label = "widgetOnAccent")
 
     val activeDesign = latest ?: WidgetDesign(
-        title = draftPrompt.trim().take(36).ifBlank {
-            when (previewKind) {
-                "metric" -> "London"
-                "clock" -> "Morning glance"
-                "calendar" -> "Up next today"
-                "list" -> "Today's focus"
-                "actions" -> "Workspace hub"
-                else -> "Daily hydration"
-            }
-        },
-        subtitle = draftUrl.trim().take(40).ifBlank {
-            when (previewKind) {
-                "metric" -> "Tap Refresh for live data"
-                "clock" -> "Deep focus window"
-                "calendar" -> "Design review at 2:30 PM"
-                else -> "Interactive Bento widget"
-            }
-        },
+        title = draftPrompt.trim().take(36).ifBlank { "Your widget" },
+        subtitle = draftUrl.trim().take(40).ifBlank { "Interactive Bento widget" },
         kind = previewKind,
         eyebrow = previewKind.replaceFirstChar { it.uppercase() },
         progressPercent = 63,
@@ -1376,6 +1252,12 @@ private fun MiniWidgetCanvas(
         items = listOf("Review morning plan", "Deep work sprint", "Walk 20 min"),
         checkedItems = listOf(true, false, false)
     )
+    val attachedBitmap = rememberWidgetBitmap(activeDesign)
+
+    val sizePreset = activeDesign.sizePreset
+    val compact = sizePreset == "2x1"
+    val square = sizePreset == "2x2"
+    val tall = sizePreset == "4x3"
 
     val progressPct = activeDesign.progressPercent
     val animatedProgress by animateFloatAsState(
@@ -1400,350 +1282,400 @@ private fun MiniWidgetCanvas(
         label = "widgetCorner"
     )
 
-    Surface(
-        shape = RoundedCornerShape(cornerDp),
-        color = bgColor,
-        contentColor = fgColor,
-        border = BorderStroke(
-            width = if (activeDesign.visualStyle == WidgetDesign.STYLE_GLASS) 1.5.dp else 1.dp,
-            color = if (activeDesign.visualStyle == WidgetDesign.STYLE_GLASS) {
-                accentColor.copy(alpha = 0.35f)
-            } else {
-                fgColor.copy(alpha = 0.1f)
-            }
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioLowBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            )
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(shape = RoundedCornerShape(999.dp), color = tileBg, contentColor = accentColor) {
-                    Text(
-                        activeDesign.eyebrow.ifBlank { activeDesign.visualStyle.replaceFirstChar { it.uppercase() } },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                    )
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Surface(
+            shape = RoundedCornerShape(cornerDp),
+            color = bgColor,
+            contentColor = fgColor,
+            border = BorderStroke(
+                width = if (activeDesign.visualStyle == WidgetDesign.STYLE_GLASS) 1.5.dp else 1.dp,
+                color = if (activeDesign.visualStyle == WidgetDesign.STYLE_GLASS) {
+                    accentColor.copy(alpha = 0.35f)
+                } else {
+                    fgColor.copy(alpha = 0.1f)
                 }
-                if (previewKind == "list" && activeDesign.items.isNotEmpty()) {
-                    Text(
-                        "${activeDesign.completedCount()}/${activeDesign.items.size}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = mutedColor,
-                        fontWeight = FontWeight.SemiBold
+            ),
+            modifier = (if (square) Modifier.width(196.dp) else Modifier.fillMaxWidth())
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessMediumLow
                     )
-                } else if (activeDesign.liveSource != WidgetDesign.LIVE_NONE && latest != null) {
-                    Surface(
-                        onClick = { onRefreshLive(latest) },
-                        shape = RoundedCornerShape(999.dp),
-                        color = tileBg,
-                        contentColor = accentColor
+                )
+        ) {
+            Column(
+                modifier = Modifier.padding(if (compact) 11.dp else if (square) 12.dp else 14.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)
+            ) {
+                if (!compact && activeDesign.kind != "image") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(12.dp))
-                            Text(
-                                activeDesign.lastUpdated.ifBlank { "Sync" },
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-            }
-
-            AnimatedContent(
-                targetState = Triple(activeDesign.id, previewKind, activeDesign.visualStyle),
-                label = "widgetSwitch",
-                transitionSpec = {
-                    val enter = fadeIn(animationSpec = tween(220)) + scaleIn(
-                        initialScale = 0.95f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioLowBouncy,
-                            stiffness = Spring.StiffnessMediumLow
-                        )
-                    )
-                    val exit = fadeOut(animationSpec = tween(140))
-                    (enter togetherWith exit).using(SizeTransform(clip = false))
-                }
-            ) { (_, activeKind, _) ->
-                when (activeKind) {
-                    "progress" -> {
-                        val ringLabel = if (activeDesign.targetValue != 100 && activeDesign.targetValue > 0) {
-                            "${activeDesign.currentValue}/${activeDesign.targetValue}"
-                        } else {
-                            "$progressPct%"
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Box(modifier = Modifier.size(72.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(
-                                    progress = { animatedProgress },
-                                    modifier = Modifier.fillMaxSize(),
-                                    strokeWidth = 7.dp,
-                                    color = accentColor,
-                                    trackColor = tileBg,
-                                    strokeCap = StrokeCap.Round,
-                                    gapSize = 0.dp
-                                )
-                                Text(
-                                    ringLabel,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = fgColor
+                            if (attachedBitmap != null && activeDesign.kind != "media" && !square) {
+                                Image(
+                                    bitmap = attachedBitmap.asImageBitmap(),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(20.dp).clip(RoundedCornerShape(6.dp))
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(activeDesign.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Surface(shape = RoundedCornerShape(999.dp), color = tileBg, contentColor = accentColor) {
                                 Text(
-                                    activeDesign.metricLabel.ifBlank { activeDesign.subtitle },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = accentColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Surface(
-                                        onClick = { onQuickUpdate(activeDesign.adjustProgress(-1)) },
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = tileBg,
-                                        contentColor = fgColor
-                                    ) {
-                                        Text(
-                                            "−",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                    Surface(
-                                        onClick = { onQuickUpdate(activeDesign.adjustProgress(1)) },
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = accentColor,
-                                        contentColor = onAccentColor
-                                    ) {
-                                        Text(
-                                            "+${activeDesign.stepSize.coerceAtLeast(1)}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    "list" -> {
-                        val checked = activeDesign.normalizedChecked()
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(activeDesign.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            activeDesign.items.take(4).forEachIndexed { idx, rowLabel ->
-                                val isDone = checked.getOrElse(idx) { false }
-                                Surface(
-                                    onClick = { onQuickUpdate(activeDesign.toggleChecklistItem(idx)) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = tileBg,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(18.dp)
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(if (isDone) accentColor else Color.Transparent),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            if (isDone) {
-                                                Icon(Icons.Rounded.Check, contentDescription = null, tint = onAccentColor, modifier = Modifier.size(13.dp))
-                                            } else {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .clip(RoundedCornerShape(6.dp))
-                                                        .background(mutedColor.copy(alpha = 0.25f))
-                                                )
-                                            }
-                                        }
-                                        Text(
-                                            rowLabel,
-                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
-                                            ),
-                                            color = if (isDone) mutedColor else fgColor,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    "metric" -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(activeDesign.title, style = MaterialTheme.typography.labelMedium, color = mutedColor, maxLines = 1)
-                                Text(
-                                    activeDesign.metricValue.ifBlank { "—" },
-                                    style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = accentColor
-                                )
-                                Text(
-                                    activeDesign.metricLabel.ifBlank { activeDesign.subtitle },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = fgColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (activeDesign.liveSource != WidgetDesign.LIVE_NONE && latest != null) {
-                                Surface(
-                                    onClick = { onRefreshLive(latest) },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = accentColor,
-                                    contentColor = onAccentColor
-                                ) {
-                                    Text(
-                                        "Refresh",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    "clock" -> {
-                        val nowTime = remember { SimpleDateFormat("h:mm", Locale.getDefault()).format(Date()) }
-                        val nowDate = remember { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date()) }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text(nowTime, style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold), color = fgColor)
-                                Text(nowDate, style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.SemiBold)
-                            }
-                            Surface(shape = RoundedCornerShape(14.dp), color = tileBg, contentColor = accentColor) {
-                                Text(
-                                    activeDesign.subtitle.ifBlank { "Focus" },
+                                    activeDesign.eyebrow.ifBlank { activeDesign.visualStyle.replaceFirstChar { it.uppercase() } },
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                                 )
                             }
                         }
-                    }
-
-                    "calendar" -> {
-                        val dayNum = remember { SimpleDateFormat("d", Locale.getDefault()).format(Date()) }
-                        val dayName = remember { SimpleDateFormat("EEE", Locale.getDefault()).format(Date()).uppercase(Locale.getDefault()) }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Surface(shape = RoundedCornerShape(16.dp), color = accentColor, contentColor = onAccentColor) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                        if (previewKind == "list" && activeDesign.items.isNotEmpty()) {
+                            Text(
+                                "${activeDesign.completedCount()}/${activeDesign.items.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = mutedColor,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        } else if (activeDesign.liveSource != WidgetDesign.LIVE_NONE && latest != null) {
+                            Surface(
+                                onClick = { onRefreshLive(latest) },
+                                shape = RoundedCornerShape(999.dp),
+                                color = tileBg,
+                                contentColor = accentColor
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Text(dayName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                                    Text(dayNum, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold))
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                val rows = activeDesign.items.ifEmpty { listOf(activeDesign.title) }.take(2)
-                                rows.forEach { ev ->
-                                    Surface(shape = RoundedCornerShape(10.dp), color = tileBg, modifier = Modifier.fillMaxWidth()) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(12.dp))
+                                    if (!square) {
                                         Text(
-                                            ev,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = fgColor,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                            activeDesign.lastUpdated.ifBlank { "Sync" },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold
                                         )
                                     }
                                 }
                             }
                         }
                     }
+                }
 
-                    "actions" -> {
-                        val chips = if (activeDesign.actions.isNotEmpty()) {
-                            activeDesign.actions.take(4).map { it.label }
-                        } else {
-                            listOf("Docs", "Calendar", "Mail", "Drive")
+                AnimatedContent(
+                    targetState = Triple(activeDesign.id, previewKind, sizePreset),
+                    label = "widgetSwitch",
+                    transitionSpec = {
+                        val enter = fadeIn(animationSpec = tween(220)) + scaleIn(
+                            initialScale = 0.95f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        )
+                        val exit = fadeOut(animationSpec = tween(140))
+                        (enter togetherWith exit).using(SizeTransform(clip = false))
+                    }
+                ) { (_, activeKind, _) ->
+                    when (activeKind) {
+                        "progress" -> {
+                            val ringLabel = if (activeDesign.targetValue != 100 && activeDesign.targetValue > 0) {
+                                "${activeDesign.currentValue}/${activeDesign.targetValue}"
+                            } else {
+                                "$progressPct%"
+                            }
+                            if (square) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(modifier = Modifier.size(68.dp), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(
+                                            progress = { animatedProgress },
+                                            modifier = Modifier.fillMaxSize(),
+                                            strokeWidth = 7.dp,
+                                            color = accentColor,
+                                            trackColor = tileBg,
+                                            strokeCap = StrokeCap.Round,
+                                            gapSize = 0.dp
+                                        )
+                                        Text(ringLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = fgColor)
+                                    }
+                                    Text(activeDesign.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Surface(onClick = { onQuickUpdate(activeDesign.adjustProgress(-1)) }, shape = RoundedCornerShape(999.dp), color = tileBg, contentColor = fgColor) {
+                                            Text("−", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                                        }
+                                        Surface(onClick = { onQuickUpdate(activeDesign.adjustProgress(1)) }, shape = RoundedCornerShape(999.dp), color = accentColor, contentColor = onAccentColor) {
+                                            Text("+${activeDesign.stepSize.coerceAtLeast(1)}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                                        }
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(modifier = Modifier.size(if (compact) 48.dp else if (tall) 88.dp else 72.dp), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(
+                                            progress = { animatedProgress },
+                                            modifier = Modifier.fillMaxSize(),
+                                            strokeWidth = if (compact) 5.dp else if (tall) 8.dp else 7.dp,
+                                            color = accentColor,
+                                            trackColor = tileBg,
+                                            strokeCap = StrokeCap.Round,
+                                            gapSize = 0.dp
+                                        )
+                                        Text(ringLabel, style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = fgColor)
+                                    }
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(activeDesign.title, style = if (tall) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium, maxLines = if (tall) 2 else 1, overflow = TextOverflow.Ellipsis)
+                                        if (!compact) {
+                                            Text(activeDesign.metricLabel.ifBlank { activeDesign.subtitle }, style = MaterialTheme.typography.bodySmall, color = accentColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            if (tall && activeDesign.subtitle.isNotBlank()) {
+                                                Text(activeDesign.subtitle, style = MaterialTheme.typography.labelSmall, color = mutedColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Surface(onClick = { onQuickUpdate(activeDesign.adjustProgress(-1)) }, shape = RoundedCornerShape(999.dp), color = tileBg, contentColor = fgColor) {
+                                                    Text("−", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
+                                                }
+                                                Surface(onClick = { onQuickUpdate(activeDesign.adjustProgress(1)) }, shape = RoundedCornerShape(999.dp), color = accentColor, contentColor = onAccentColor) {
+                                                    Text("+${activeDesign.stepSize.coerceAtLeast(1)}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(activeDesign.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            chips.chunked(2).forEachIndexed { rIdx, pair ->
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                    pair.forEachIndexed { cIdx, label ->
-                                        Surface(
-                                            shape = RoundedCornerShape(14.dp),
-                                            color = if (rIdx == 0 && cIdx == 0) accentColor else tileBg,
-                                            contentColor = if (rIdx == 0 && cIdx == 0) onAccentColor else fgColor,
-                                            modifier = Modifier.weight(1f)
+
+                        "list" -> {
+                            val checked = activeDesign.normalizedChecked()
+                            val maxRows = when {
+                                compact -> 1
+                                square -> 3
+                                tall -> 5
+                                else -> 3
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(activeDesign.title, style = if (square) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                activeDesign.items.take(maxRows).forEachIndexed { idx, rowLabel ->
+                                    val isDone = checked.getOrElse(idx) { false }
+                                    Surface(
+                                        onClick = { onQuickUpdate(activeDesign.toggleChecklistItem(idx)) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = tileBg,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = if (square) 8.dp else 10.dp, vertical = if (tall) 8.dp else 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .clip(RoundedCornerShape(5.dp))
+                                                    .background(if (isDone) accentColor else mutedColor.copy(alpha = 0.25f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (isDone) Icon(Icons.Rounded.Check, contentDescription = null, tint = onAccentColor, modifier = Modifier.size(12.dp))
+                                            }
                                             Text(
-                                                "$label ↗",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                                                rowLabel,
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
+                                                ),
+                                                color = if (isDone) mutedColor else fgColor,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    else -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(activeDesign.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(activeDesign.subtitle, style = MaterialTheme.typography.bodySmall, color = mutedColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        "metric" -> {
+                            if (square) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(activeDesign.title, style = MaterialTheme.typography.labelSmall, color = mutedColor, maxLines = 1)
+                                    Text(activeDesign.metricValue.ifBlank { "—" }, style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold), color = accentColor, maxLines = 1)
+                                    Text(activeDesign.metricLabel.ifBlank { activeDesign.lastUpdated }, style = MaterialTheme.typography.labelSmall, color = fgColor, maxLines = 1)
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(activeDesign.title, style = MaterialTheme.typography.labelMedium, color = mutedColor, maxLines = 1)
+                                        Text(
+                                            activeDesign.metricValue.ifBlank { "—" },
+                                            style = (if (compact) MaterialTheme.typography.headlineSmall else if (tall) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineLarge).copy(fontWeight = FontWeight.Bold),
+                                            color = accentColor
+                                        )
+                                        if (!compact) {
+                                            Text(activeDesign.metricLabel.ifBlank { activeDesign.subtitle }, style = MaterialTheme.typography.bodySmall, color = fgColor, maxLines = if (tall) 2 else 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    if (!compact && activeDesign.liveSource != WidgetDesign.LIVE_NONE && latest != null) {
+                                        Surface(onClick = { onRefreshLive(latest) }, shape = RoundedCornerShape(999.dp), color = accentColor, contentColor = onAccentColor) {
+                                            Text("Refresh", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp))
+                                        }
+                                    }
+                                }
                             }
-                            Surface(shape = RoundedCornerShape(999.dp), color = accentColor, contentColor = onAccentColor) {
-                                Text(
-                                    activeDesign.buttonLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                                )
+                        }
+
+                        "clock" -> {
+                            val nowTime = remember { SimpleDateFormat("h:mm", Locale.getDefault()).format(Date()) }
+                            val nowDate = remember { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date()) }
+                            if (square) {
+                                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(nowTime, style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold), color = fgColor)
+                                    Text(nowDate, style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.SemiBold)
+                                }
+                            } else {
+                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Column {
+                                        Text(nowTime, style = (if (compact) MaterialTheme.typography.headlineMedium else if (tall) MaterialTheme.typography.displayMedium else MaterialTheme.typography.displaySmall).copy(fontWeight = FontWeight.Bold), color = fgColor)
+                                        Text(nowDate, style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    if (!compact) {
+                                        Surface(shape = RoundedCornerShape(14.dp), color = tileBg, contentColor = accentColor) {
+                                            Text(activeDesign.subtitle.ifBlank { "Focus" }, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        "calendar" -> {
+                            val dayNum = remember { SimpleDateFormat("d", Locale.getDefault()).format(Date()) }
+                            val dayName = remember { SimpleDateFormat("EEE", Locale.getDefault()).format(Date()).uppercase(Locale.getDefault()) }
+                            if (square) {
+                                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Surface(shape = RoundedCornerShape(16.dp), color = accentColor, contentColor = onAccentColor) {
+                                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text(dayName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                            Text(dayNum, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold))
+                                        }
+                                    }
+                                    Text(activeDesign.items.firstOrNull() ?: activeDesign.title, style = MaterialTheme.typography.labelSmall, color = fgColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            } else {
+                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Surface(shape = RoundedCornerShape(16.dp), color = accentColor, contentColor = onAccentColor) {
+                                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text(dayName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                            Text(dayNum, style = MaterialTheme.typography.headlineSmall.copy(fontSize = if (tall) 26.sp else 22.sp, fontWeight = FontWeight.Bold))
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        val rows = activeDesign.items.ifEmpty { listOf(activeDesign.title) }.take(if (compact) 1 else if (tall) 4 else 2)
+                                        rows.forEach { ev ->
+                                            Surface(shape = RoundedCornerShape(10.dp), color = tileBg, modifier = Modifier.fillMaxWidth()) {
+                                                Text(ev, style = MaterialTheme.typography.bodySmall, color = fgColor, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 9.dp, vertical = if (tall) 6.dp else 4.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        "actions" -> {
+                            val chips = if (activeDesign.actions.isNotEmpty()) {
+                                activeDesign.actions.take(if (square || compact) 2 else 4).map { it.label }
+                            } else {
+                                if (square || compact) listOf("Docs", "Calendar") else listOf("Docs", "Calendar", "Mail", "Drive")
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(activeDesign.title, style = if (square) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val rows = if (square) chips.map { listOf(it) } else chips.chunked(2)
+                                rows.forEachIndexed { rIdx, pair ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                        pair.forEachIndexed { cIdx, label ->
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = if (rIdx == 0 && cIdx == 0) accentColor else tileBg,
+                                                contentColor = if (rIdx == 0 && cIdx == 0) onAccentColor else fgColor,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text(
+                                                    "$label ↗",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = if (tall) 12.dp else 8.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        "image" -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (attachedBitmap != null && !compact) {
+                                    Image(
+                                        bitmap = attachedBitmap.asImageBitmap(),
+                                        contentDescription = activeDesign.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxWidth().height(if (tall) 118.dp else 72.dp).clip(RoundedCornerShape(14.dp))
+                                    )
+                                }
+                                Text(activeDesign.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (activeDesign.subtitle.isNotBlank()) {
+                                    Text(activeDesign.subtitle, style = MaterialTheme.typography.bodySmall, color = mutedColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+
+                        "media" -> {
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                if (attachedBitmap != null) {
+                                    Image(
+                                        bitmap = attachedBitmap.asImageBitmap(),
+                                        contentDescription = activeDesign.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(if (compact) 42.dp else if (tall) 78.dp else 56.dp).clip(RoundedCornerShape(12.dp))
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(activeDesign.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(activeDesign.subtitle, style = MaterialTheme.typography.bodySmall, color = mutedColor, maxLines = if (tall) 3 else 2, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+
+                        else -> {
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(activeDesign.title, style = if (tall) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium, maxLines = if (tall) 3 else 2, overflow = TextOverflow.Ellipsis)
+                                    Text(activeDesign.subtitle, style = MaterialTheme.typography.bodySmall, color = mutedColor, maxLines = if (compact) 1 else if (tall) 3 else 2, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (!compact) {
+                                    Surface(shape = RoundedCornerShape(999.dp), color = accentColor, contentColor = onAccentColor) {
+                                        Text(activeDesign.buttonLabel, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp))
+                                    }
+                                }
                             }
                         }
                     }
@@ -1757,11 +1689,109 @@ private fun MiniWidgetCanvas(
 private fun LibraryScreen(
     padding: PaddingValues,
     designs: List<WidgetDesign>,
+    activeId: String?,
     onSelect: (WidgetDesign) -> Unit,
+    onSaveEdited: (WidgetDesign) -> Unit,
+    onRefreshLive: (WidgetDesign) -> Unit,
+    onPin: (WidgetDesign) -> Unit,
     onDelete: (WidgetDesign) -> Unit,
     onRestoreExamples: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    var editingDraft by remember { mutableStateOf<WidgetDesign?>(null) }
+
+    val activeEditor = editingDraft
+    if (activeEditor != null && activeEditor.createdByAi) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                StudioCard {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = scheme.primaryContainer,
+                                    contentColor = scheme.onPrimaryContainer
+                                ) {
+                                    Text(
+                                        "AI widget",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                    )
+                                }
+                                Text(
+                                    activeEditor.sizePreset,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = scheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Surface(
+                                    onClick = { onPin(activeEditor) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = scheme.secondaryContainer,
+                                    contentColor = scheme.onSecondaryContainer
+                                ) {
+                                    Text(
+                                        "Pin",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                    )
+                                }
+                                IconButton(onClick = { editingDraft = null }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Close editor", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+
+                        MiniWidgetCanvas(
+                            latest = activeEditor,
+                            draftPrompt = "",
+                            draftUrl = activeEditor.url,
+                            previewKind = activeEditor.kind,
+                            colorMode = activeEditor.colorMode,
+                            onQuickUpdate = { updated -> editingDraft = updated },
+                            onRefreshLive = onRefreshLive
+                        )
+                    }
+                }
+            }
+
+            item {
+                CustomizeWidgetCard(
+                    design = activeEditor,
+                    onChange = { editingDraft = it },
+                    onApply = {
+                        onSaveEdited(activeEditor)
+                        editingDraft = null
+                    },
+                    onCancel = { editingDraft = null }
+                )
+            }
+        }
+        return
+    }
+
     if (designs.isEmpty()) {
         Box(
             modifier = Modifier
@@ -1809,6 +1839,7 @@ private fun LibraryScreen(
         }
         return
     }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -1817,6 +1848,8 @@ private fun LibraryScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         items(designs, key = { it.id }) { design ->
+            val isActive = design.id == activeId
+            val bitmap = rememberWidgetBitmap(design)
             val swatchBg = if (design.colorMode == WidgetDesign.COLOR_DYNAMIC) {
                 scheme.primaryContainer
             } else {
@@ -1828,48 +1861,116 @@ private fun LibraryScreen(
                 Color(design.accent())
             }
             StudioCard(modifier = Modifier.animateItem()) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(swatchBg),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(14.dp)
-                                .clip(CircleShape)
-                                .background(swatchDot)
-                        )
+                                .size(50.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(swatchBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (bitmap != null) {
+                                Image(
+                                    bitmap = bitmap.asImageBitmap(),
+                                    contentDescription = design.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(swatchDot)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    design.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (design.createdByAi) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                                    contentColor = if (design.createdByAi) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+                                ) {
+                                    Text(
+                                        if (design.createdByAi) "AI" else "Starter",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                "${design.kind} · ${design.sizePreset} · ${design.visualStyle}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { onDelete(design) }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete widget", tint = scheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                        }
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            design.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            "${design.kind} · ${design.colorMode} · ${design.sizePreset}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = scheme.onSurfaceVariant
-                        )
-                    }
-                    FilledTonalButton(
-                        onClick = { onSelect(design) },
-                        shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                        modifier = Modifier.height(36.dp)
-                    ) { Text("Use", fontWeight = FontWeight.SemiBold) }
-                    IconButton(onClick = { onDelete(design) }) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete widget", tint = scheme.onSurfaceVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilledTonalButton(
+                            onClick = { onSelect(design) },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = if (isActive) scheme.primary else scheme.secondaryContainer,
+                                contentColor = if (isActive) scheme.onPrimary else scheme.onSecondaryContainer
+                            ),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                            modifier = Modifier.height(36.dp)
+                        ) { Text(if (isActive) "Active" else "Use", fontWeight = FontWeight.SemiBold) }
+
+                        if (design.createdByAi) {
+                            FilledTonalButton(
+                                onClick = { editingDraft = design },
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = scheme.surfaceContainerHigh,
+                                    contentColor = scheme.onSurface
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                modifier = Modifier.height(36.dp)
+                            ) {
+                                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Edit", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        Spacer(Modifier.weight(1f))
+
+                        TextButton(
+                            onClick = { onPin(design) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier.height(36.dp)
+                        ) { Text("Pin", fontWeight = FontWeight.SemiBold) }
                     }
                 }
             }
@@ -1937,9 +2038,9 @@ private fun CustomizeWidgetCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Rounded.Tune, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(18.dp))
-                    Text("Customize without AI", style = MaterialTheme.typography.titleMedium)
+                    Text("Customize AI widget", style = MaterialTheme.typography.titleMedium)
                 }
-                Text("Instant edit", style = MaterialTheme.typography.labelSmall, color = scheme.primary, fontWeight = FontWeight.SemiBold)
+                Text(design.sizePreset, style = MaterialTheme.typography.labelSmall, color = scheme.primary, fontWeight = FontWeight.SemiBold)
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1982,6 +2083,34 @@ private fun CustomizeWidgetCard(
                 colors = fieldColors,
                 modifier = Modifier.fillMaxWidth()
             )
+
+            val sizes = listOf("2x1", "2x2", "4x2", "4x3")
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Size", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(scheme.surfaceContainerHigh)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    sizes.forEach { preset ->
+                        val active = design.sizePreset == preset
+                        Surface(
+                            onClick = { onChange(design.copy(sizePreset = preset)) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) scheme.primary else Color.Transparent,
+                            contentColor = if (active) scheme.onPrimary else scheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                Text(preset, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
 
             val visualStyles = listOf(
                 WidgetDesign.STYLE_BENTO to "Bento",
