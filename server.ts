@@ -8,11 +8,16 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import {
   sanitizeWidgetDesign,
+  isSafeTargetUri,
   isSafeWebUrl,
+  normalizeTargetUri,
+  sanitizeOpenMode,
+  sanitizeTargetPackage,
   SUPPORTED_KINDS,
   type ColorMode,
   type LinkMetadata,
   type TemplateHint,
+  type VisualStyle,
   type WidgetSize,
 } from './src/utils/widgetSchema.ts';
 
@@ -87,6 +92,11 @@ const WIDGET_RESPONSE_SCHEMA = {
       enum: ['none', 'weather', 'crypto', 'fx', 'quote'],
       description: 'Live no-key public feed when user asks for weather, BTC crypto, EUR/USD exchange rate, or daily quote. Otherwise none.',
     },
+    openMode: {
+      type: 'string',
+      enum: ['auto', 'browser', 'app'],
+      description: 'How tapping the widget opens its link: "browser" forces web URLs into default browser, "app" opens inside an installed app, "auto" lets Android decide.',
+    },
     items: {
       type: 'array',
       items: { type: 'string' },
@@ -141,7 +151,7 @@ const WIDGET_RESPONSE_SCHEMA = {
           },
           field: {
             type: 'string',
-            description: 'Live binding target if mapped: title, subtitle, eyebrow, buttonLabel, metricValue, metricLabel, backgroundColor, textColor, accentColor, visualStyle, cornerStyle, sizePreset, liveCity, currentValue, targetValue, stepSize, showEyebrow, showSubtitle, density, or empty string.',
+            description: 'Live binding target if mapped: title, subtitle, eyebrow, buttonLabel, metricValue, metricLabel, backgroundColor, textColor, accentColor, visualStyle, cornerStyle, sizePreset, liveCity, currentValue, targetValue, stepSize, showEyebrow, showSubtitle, density, openMode, url, or empty string.',
           },
         },
         required: ['key', 'label', 'type', 'value', 'options', 'field'],
@@ -155,6 +165,7 @@ const WIDGET_RESPONSE_SCHEMA = {
   required: [
     'kind',
     'visualStyle',
+    'openMode',
     'eyebrow',
     'title',
     'subtitle',
@@ -181,10 +192,12 @@ const SYSTEM_INSTRUCTION = `You are a senior Android Material 3 and Jetpack Glan
 Design crisp, layered Bento, interactive, and customizable Android 15 home-screen widgets.
 
 Design & Aesthetic Principles:
-- Prefer the 6 interactive templates: "progress" (ring with −/+ buttons), "list" (tap-to-check rows), "metric" (hero stat + optional live feed/sparkline), "clock" (live TextClock + focus chip), "calendar" (date block + agenda tiles), and "actions" (2x2 Bento shortcut grid).
+- When a user supplies a destination link or installed app, set a crisp, useful widget (often "media", "image", "text", or "actions" if it is a playlist/link launcher, or whichever template matches their style request) so tapping the widget opens that exact link/app cleanly.
+- Prefer the interactive templates when building trackers, checklists, clocks, calendars, live feeds, or shortcut grids.
+- Respect openMode: "browser" forces https/http links (like m.youtube.com playlists) into the phone's default web browser; "app" opens inside the selected installed phone app; "auto" lets Android choose.
 - Modular editable design: populate eyebrow, title, subtitle, buttonLabel, visualStyle, currentValue, targetValue, stepSize, liveSource, metricValue, metricLabel, and items cleanly so the user can tweak them manually without calling AI again.
-- ALWAYS populate customProps with 4 to 8 thoughtful, widget-specific controls (include showEyebrow toggle, showSubtitle toggle, density choice ["cozy","compact"], accentColor color, plus widget-specific controls bound to field like targetValue, stepSize, liveCity, metricValue, metricLabel, buttonLabel, visualStyle, or cornerStyle) so users can customize everything later in Library with zero AI calls.
-- Pick visualStyle deliberately: "bento" for habits/checklists/calendar, "glass" for weather/live feeds, "bold" for high-contrast shortcut hubs, "minimal" for quiet typography.
+- ALWAYS populate customProps with 4 to 8 thoughtful, widget-specific controls (include showEyebrow toggle, showSubtitle toggle, density choice ["cozy","compact"], accentColor color, plus widget-specific controls bound to field like targetValue, stepSize, liveCity, metricValue, metricLabel, buttonLabel, visualStyle, cornerStyle, or openMode) so users can customize everything later in Library with zero AI calls.
+- Pick visualStyle deliberately: "bento" for habits/checklists/calendar, "glass" for weather/live feeds/media, "bold" for high-contrast shortcut hubs/playlists, "minimal" for quiet typography.
 - Never fabricate live data, fake times, fake metrics, or made-up URLs. If the user asks for live weather, BTC/crypto, EUR/USD, or daily quote, set liveSource accordingly ("weather", "crypto", "fx", "quote").
 - For clock widgets: leave time blank in text fields (the device renders live clock).
 - For progress/habit widgets: set realistic currentValue, targetValue, stepSize (e.g. 5, 8, 1 for hydration), and matching progressPercent.
@@ -558,7 +571,8 @@ app.post('/api/check-connection', async (req: Request, res: Response) => {
 
 app.post('/api/generate-widget', async (req: Request, res: Response) => {
   const body = req.body ?? {};
-  const rawUrl = typeof body.url === 'string' ? body.url.trim() : '';
+  const rawInputUrl = typeof body.url === 'string' ? body.url.trim() : '';
+  const rawUrl = rawInputUrl ? normalizeTargetUri(rawInputUrl) : '';
   const instruction = typeof body.instruction === 'string' ? body.instruction.trim().slice(0, 700) : '';
   const templateHint = (
     typeof body.templateHint === 'string' ? body.templateHint.trim().toLowerCase() : 'auto'
@@ -566,6 +580,15 @@ app.post('/api/generate-widget', async (req: Request, res: Response) => {
   const sizePreset = (
     ['2x1', '2x2', '4x2', '4x3'].includes(body.sizePreset) ? body.sizePreset : '4x2'
   ) as WidgetSize;
+  const requestedStyle = ['bento', 'glass', 'bold', 'minimal'].includes(body.visualStyle)
+    ? (body.visualStyle as VisualStyle)
+    : undefined;
+  const requestedOpenMode = ['auto', 'browser', 'app'].includes(body.openMode)
+    ? sanitizeOpenMode(body.openMode)
+    : undefined;
+  const targetPackage = sanitizeTargetPackage(body.targetPackage);
+  const targetAppName =
+    typeof body.targetAppName === 'string' ? body.targetAppName.trim().slice(0, 48) : '';
   const colorMode = (
     ['dynamic', 'ai', 'custom'].includes(body.colorMode) ? body.colorMode : 'dynamic'
   ) as ColorMode;
@@ -576,18 +599,18 @@ app.post('/api/generate-widget', async (req: Request, res: Response) => {
   const effort = ALLOWED_EFFORTS.has(rawEffort) ? rawEffort : 'auto';
   const providedMeta = body.pageMetadata && typeof body.pageMetadata === 'object' ? body.pageMetadata : null;
 
-  if (rawUrl && !isSafeWebUrl(rawUrl)) {
-    res.status(400).json({ error: 'Enter a valid http/https URL or leave the link blank.' });
+  if (rawInputUrl && !isSafeTargetUri(rawUrl)) {
+    res.status(400).json({ error: 'Enter a valid web link (https://…) or app deep link.' });
     return;
   }
-  if (!instruction && !rawUrl) {
-    res.status(400).json({ error: 'Describe the widget you want or paste a link first.' });
+  if (!instruction && !rawUrl && !targetPackage) {
+    res.status(400).json({ error: 'Describe the widget you want, paste a link, or choose an app.' });
     return;
   }
 
   let metadata: LinkMetadata = {
     url: rawUrl,
-    title: typeof providedMeta?.title === 'string' ? providedMeta.title.slice(0, 100) : '',
+    title: typeof providedMeta?.title === 'string' ? providedMeta.title.slice(0, 100) : targetAppName || '',
     description: typeof providedMeta?.description === 'string' ? providedMeta.description.slice(0, 220) : '',
     imageUrl:
       typeof providedMeta?.imageUrl === 'string' && isSafeWebUrl(providedMeta.imageUrl)
@@ -595,27 +618,32 @@ app.post('/api/generate-widget', async (req: Request, res: Response) => {
         : '',
   };
 
-  if (rawUrl && !metadata.title) {
+  if (rawUrl && isSafeWebUrl(rawUrl) && !metadata.title) {
     try {
       metadata = await safeFetchMetadata(rawUrl);
     } catch {
       try {
         metadata.title = new URL(rawUrl).hostname.replace(/^www\./, '');
       } catch {
-        metadata.title = 'Widget';
+        metadata.title = targetAppName || 'Widget';
       }
     }
+  } else if (rawUrl && !metadata.title) {
+    metadata.title = targetAppName || rawUrl.split(':')[0] || 'App shortcut';
   }
 
   const prompt = [
     `Requested template: ${templateHint} (${templateHint === 'auto' ? 'choose the best fit' : 'use this exact template'})`,
+    `Requested visual style: ${requestedStyle ?? 'auto (choose best fit)'}`,
     `Target Android widget size: ${sizePreset} grid cells`,
     `Color mode: ${colorMode} (system theme is ${darkTheme ? 'dark' : 'light'}, wallpaper seed ${seedColor})`,
-    `Source URL: ${metadata.url || '(none — standalone widget)'}`,
+    `Source URL / deep link: ${metadata.url || '(none — app or standalone widget)'}`,
+    `Requested open mode: ${requestedOpenMode ?? (targetPackage ? 'app' : 'auto')}`,
+    `Target installed app: ${targetAppName || targetPackage || '(default / any)'}`,
     `Page title: ${metadata.title || '(none)'}`,
     `Page description: ${metadata.description || '(none)'}`,
     `Preview image URL: ${metadata.imageUrl || '(none)'}`,
-    `User request: ${instruction || 'Create a clean, useful Material 3 widget for this link.'}`,
+    `User request: ${instruction || (metadata.url ? 'Create a styled quick-launch widget for this link.' : `Create a styled launcher widget for ${targetAppName || targetPackage}.`)}`,
     colorMode === 'dynamic'
       ? 'The widget will render with Android Dynamic Color (GlanceTheme.colors). Still return harmonious tonal fallback hex colors matching the user mood and seed.'
       : 'Design a cohesive, bespoke Material 3 tonal palette (backgroundColor, textColor, accentColor) tailored to the subject and theme.',
@@ -651,6 +679,10 @@ app.post('/api/generate-widget', async (req: Request, res: Response) => {
       fallbackImageUrl: metadata.imageUrl,
       requestedKind: templateHint,
       sizePreset,
+      visualStyle: requestedStyle,
+      openMode: requestedOpenMode,
+      targetPackage,
+      targetAppName,
       colorMode,
       createdByAi: true,
     });

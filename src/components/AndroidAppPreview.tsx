@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import {
   AlertCircle,
+  AppWindow,
   BatteryMedium,
   CalendarDays,
   Camera,
@@ -11,6 +12,8 @@ import {
   ChevronUp,
   Copy,
   Download,
+  ExternalLink,
+  Globe,
   Image as ImageIcon,
   Info,
   Layers,
@@ -24,6 +27,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Search,
   Settings,
   ShieldCheck,
   Signal,
@@ -43,15 +47,20 @@ import {
 } from '../utils/materialTheme';
 import {
   applyCustomProperty,
+  describeLinkTarget,
   effectiveCustomProps,
+  isSafeTargetUri,
   isSafeWebUrl,
   LIVE_SOURCES,
-  normalizeUrl,
+  normalizeTargetUri,
+  OPEN_MODES,
+  SIMULATED_INSTALLED_APPS,
   TEMPLATE_CATALOG,
   VISUAL_STYLES,
   type CornerStyle,
   type CustomProperty,
   type LiveSource,
+  type OpenMode,
   type TemplateHint,
   type VisualStyle,
   type WidgetDesign,
@@ -103,6 +112,10 @@ const PROMPT_GOALS: {
   visualStyle: VisualStyle;
   liveSource?: LiveSource;
   base: string;
+  url?: string;
+  openMode?: OpenMode;
+  targetPackage?: string;
+  targetAppName?: string;
 }[] = [
   {
     label: 'Habit ring',
@@ -117,6 +130,24 @@ const PROMPT_GOALS: {
     base: 'Create an interactive Bento checklist widget with 4 concise checkable daily tasks and a clear completion counter',
   },
   {
+    label: 'Browser link',
+    kind: 'actions',
+    visualStyle: 'glass',
+    url: 'https://m.youtube.com/playlist?list=PL5gsV-G4Fh3TJ5KagqmpRfrocLKYMrpfu',
+    openMode: 'browser',
+    base: 'Styled shortcut card for this YouTube playlist that always opens inside my default web browser',
+  },
+  {
+    label: 'App shortcut',
+    kind: 'media',
+    visualStyle: 'bold',
+    url: 'spotify:collection:tracks',
+    openMode: 'app',
+    targetPackage: 'com.spotify.music',
+    targetAppName: 'Spotify',
+    base: 'Styled media card opening Spotify directly to my Liked Songs',
+  },
+  {
     label: 'Live weather',
     kind: 'metric',
     visualStyle: 'glass',
@@ -124,23 +155,10 @@ const PROMPT_GOALS: {
     base: 'Create a glassmorphic live weather metric widget for London with Open-Meteo temperature and sparkline trend',
   },
   {
-    label: 'Live crypto',
-    kind: 'metric',
-    visualStyle: 'glass',
-    liveSource: 'crypto',
-    base: 'Create a glassmorphic live Bitcoin (BTC) market widget with CoinGecko price, 24h change, and sparkline',
-  },
-  {
     label: 'Calm clock',
     kind: 'clock',
     visualStyle: 'minimal',
     base: 'Create a calm minimal Bento digital clock widget with focus chip "Deep work window"',
-  },
-  {
-    label: 'Link grid',
-    kind: 'actions',
-    visualStyle: 'bold',
-    base: 'Create a bold 2x2 Bento shortcut grid widget with 4 editable quick-launch tiles',
   },
 ];
 
@@ -247,8 +265,12 @@ export function AndroidAppPreview({
 
   // Form states mirroring MainActivity.kt CreateScreen (decluttered 3-step flow)
   const [urlInput, setUrlInput] = useState('');
+  const [draftOpenMode, setDraftOpenMode] = useState<OpenMode>('auto');
+  const [draftTargetPackage, setDraftTargetPackage] = useState('');
+  const [draftTargetAppName, setDraftTargetAppName] = useState('');
   const [promptInput, setPromptInput] = useState('');
   const [templateHint, setTemplateHint] = useState<TemplateHint>('auto');
+  const [draftVisualStyle, setDraftVisualStyle] = useState<VisualStyle | 'auto'>('auto');
   const [draftSizePreset, setDraftSizePreset] = useState<WidgetSize>(design.sizePreset || '4x2');
   const [draftColorMode, setDraftColorMode] = useState<'dynamic' | 'ai'>('dynamic');
   const [draftImageUrl, setDraftImageUrl] = useState('');
@@ -257,6 +279,15 @@ export function AndroidAppPreview({
   const [fetchingMeta, setFetchingMeta] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [refreshingLive, setRefreshingLive] = useState(false);
+
+  // Installed app & deep-link picker modal state ('create' | 'editor' | 'inspector' | null)
+  const [appPickerTarget, setAppPickerTarget] = useState<'create' | 'editor' | 'inspector' | null>(null);
+  const [appSearch, setAppSearch] = useState('');
+  const [customPkgInput, setCustomPkgInput] = useState('');
+  const [homeLaunchToast, setHomeLaunchToast] = useState<{
+    mode: string;
+    destination: string;
+  } | null>(null);
 
   // Per-widget AI-only editor inside Library tab mirroring MainActivity.kt LibraryScreen
   const [editingDraft, setEditingDraft] = useState<WidgetDesign | null>(null);
@@ -348,9 +379,14 @@ export function AndroidAppPreview({
   const fgRatio = contrastRatio(effectiveBg, effectiveFg).toFixed(1);
 
   const handleFetchMeta = async () => {
-    const candidate = normalizeUrl(urlInput);
-    if (!candidate || !isSafeWebUrl(candidate)) {
-      showPhoneToast('Enter a valid https:// link first.');
+    const candidate = normalizeTargetUri(urlInput);
+    if (!candidate || !isSafeTargetUri(candidate)) {
+      showPhoneToast('Enter a valid link or app deep link first.');
+      return;
+    }
+    if (!isSafeWebUrl(candidate)) {
+      setUrlInput(candidate);
+      showPhoneToast('App deep link ready — choose Installed app or tap Generate.');
       return;
     }
     setFetchingMeta(true);
@@ -410,8 +446,17 @@ export function AndroidAppPreview({
   };
 
   const handleGenerate = async () => {
-    const effectivePrompt = promptInput.trim() || 'Clean Material 3 Bento widget.';
-    const safeUrl = normalizeUrl(urlInput);
+    const cleanedUrl = normalizeTargetUri(urlInput);
+    const safeUrl = cleanedUrl && isSafeTargetUri(cleanedUrl) ? cleanedUrl : '';
+    const effectivePrompt =
+      promptInput.trim() ||
+      (draftTargetAppName && safeUrl
+        ? `Widget opening ${draftTargetAppName} to ${safeUrl}`
+        : draftTargetAppName
+          ? `Quick launch widget for ${draftTargetAppName}`
+          : safeUrl
+            ? `Styled link widget for ${safeUrl}`
+            : 'Clean Material 3 Bento widget.');
     setGenerating(true);
     try {
       const resp = await fetch('/api/generate-widget', {
@@ -421,6 +466,10 @@ export function AndroidAppPreview({
           instruction: effectivePrompt,
           url: safeUrl,
           templateHint,
+          visualStyle: draftVisualStyle,
+          openMode: draftOpenMode,
+          targetPackage: draftTargetPackage,
+          targetAppName: draftTargetAppName,
           sizePreset: draftSizePreset,
           colorMode: draftColorMode,
           darkTheme: scheme.dark,
@@ -435,11 +484,20 @@ export function AndroidAppPreview({
         showPhoneToast(data.error || 'Generation failed.');
         return;
       }
+      const generatedDesign = data.design as WidgetDesign;
       const created: WidgetDesign = {
-        ...(data.design as WidgetDesign),
+        ...generatedDesign,
+        url: safeUrl || generatedDesign.url || '',
+        openMode: draftOpenMode !== 'auto' ? draftOpenMode : generatedDesign.openMode || 'auto',
+        targetPackage: draftTargetPackage || generatedDesign.targetPackage || '',
+        targetAppName: draftTargetAppName || generatedDesign.targetAppName || '',
         createdByAi: true,
         sizePreset: draftSizePreset,
-        imageUrl: (data.design as WidgetDesign).imageUrl || draftImageUrl || '',
+        visualStyle:
+          draftVisualStyle !== 'auto'
+            ? draftVisualStyle
+            : generatedDesign.visualStyle || 'bento',
+        imageUrl: generatedDesign.imageUrl || draftImageUrl || '',
       };
       onGenerated(created);
       setPromptInput('');
@@ -569,7 +627,12 @@ export function AndroidAppPreview({
     const syncedChecked = editingDraft.items.map((_, idx) =>
       Boolean(editingDraft.checkedItems?.[idx])
     );
+    const normalizedDest = normalizeTargetUri(editingDraft.url);
     const patch: Partial<WidgetDesign> = {
+      url: isSafeTargetUri(normalizedDest) ? normalizedDest : '',
+      openMode: editingDraft.openMode || 'auto',
+      targetPackage: editingDraft.targetPackage || '',
+      targetAppName: editingDraft.targetAppName || '',
       eyebrow: editingDraft.eyebrow,
       buttonLabel: editingDraft.buttonLabel,
       title: editingDraft.title,
@@ -598,6 +661,75 @@ export function AndroidAppPreview({
     onUpdateWidgetById(editingDraft.id, patch);
     setEditingDraft(null);
     showPhoneToast(`Saved ${editingDraft.title}`);
+  };
+
+  const applySelectedApp = (pkg: string, appName: string, exampleUri?: string) => {
+    if (appPickerTarget === 'create') {
+      setDraftTargetPackage(pkg);
+      setDraftTargetAppName(appName);
+      if (exampleUri && !urlInput.trim()) setUrlInput(exampleUri);
+      if (pkg && draftOpenMode === 'auto') setDraftOpenMode('app');
+      if (!pkg && draftOpenMode === 'app' && isSafeWebUrl(normalizeTargetUri(urlInput))) {
+        setDraftOpenMode('auto');
+      }
+    } else if (appPickerTarget === 'editor' && editingDraft) {
+      const nextUrl = exampleUri && !editingDraft.url.trim() ? exampleUri : editingDraft.url;
+      const nextMode: OpenMode =
+        pkg && (editingDraft.openMode || 'auto') === 'auto'
+          ? 'app'
+          : !pkg && editingDraft.openMode === 'app' && isSafeWebUrl(normalizeTargetUri(nextUrl))
+            ? 'auto'
+            : editingDraft.openMode || 'auto';
+      setEditingDraft({
+        ...editingDraft,
+        targetPackage: pkg,
+        targetAppName: appName,
+        url: nextUrl,
+        openMode: nextMode,
+      });
+    } else if (appPickerTarget === 'inspector') {
+      const nextUrl = exampleUri && !design.url.trim() ? exampleUri : design.url;
+      const nextMode: OpenMode =
+        pkg && (design.openMode || 'auto') === 'auto'
+          ? 'app'
+          : !pkg && design.openMode === 'app' && isSafeWebUrl(normalizeTargetUri(nextUrl))
+            ? 'auto'
+            : design.openMode || 'auto';
+      onUpdateDesign({
+        targetPackage: pkg,
+        targetAppName: appName,
+        url: nextUrl,
+        openMode: nextMode,
+      });
+    }
+    setAppPickerTarget(null);
+    setAppSearch('');
+    setCustomPkgInput('');
+  };
+
+  const handleLaunchWidget = (target: WidgetDesign, overrideUrl?: string) => {
+    const dest = normalizeTargetUri(overrideUrl ?? target.url);
+    const appLabel = (target.targetAppName || target.targetPackage || '').trim();
+    if (!dest && !appLabel) {
+      showPhoneToast('Add a link or installed app in Edit to enable tap launch.');
+      return;
+    }
+    let modeLabel = 'Android Intent';
+    if (target.openMode === 'browser' && isSafeWebUrl(dest)) {
+      modeLabel = 'Default browser (bypasses app hijack)';
+    } else if (appLabel) {
+      modeLabel = dest
+        ? `Opening ${appLabel} (${target.targetPackage})`
+        : `Launching ${appLabel}`;
+    } else if (dest) {
+      modeLabel = isSafeWebUrl(dest) ? 'Opening link (Auto)' : 'Opening deep link';
+    }
+    const destination = dest || appLabel;
+    setHomeLaunchToast({ mode: modeLabel, destination });
+    showPhoneToast(`${modeLabel} · ${destination}`);
+    window.setTimeout(() => {
+      setHomeLaunchToast((cur) => (cur?.destination === destination ? null : cur));
+    }, 3400);
   };
 
   const QUICK_PROP_COLORS = ['#A5D0BC', '#A9BAFA', '#E8AE96', '#EBC475', '#3B6352', '#F28B82'];
@@ -1131,7 +1263,12 @@ export function AndroidAppPreview({
                                 onClick={() => {
                                   setPromptGoal(goal.label);
                                   setTemplateHint(goal.kind);
+                                  setDraftVisualStyle(goal.visualStyle);
                                   setPromptInput(goal.base);
+                                  if (goal.url !== undefined) setUrlInput(goal.url);
+                                  if (goal.openMode !== undefined) setDraftOpenMode(goal.openMode);
+                                  if (goal.targetPackage !== undefined) setDraftTargetPackage(goal.targetPackage);
+                                  if (goal.targetAppName !== undefined) setDraftTargetAppName(goal.targetAppName);
                                 }}
                                 className="shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-semibold transition-colors"
                                 style={{
@@ -1169,16 +1306,149 @@ export function AndroidAppPreview({
                             <textarea
                               id="apk-prompt"
                               data-testid="apk-prompt-input"
-                              rows={4}
+                              rows={3}
                               value={promptInput}
                               onChange={(e) => setPromptInput(e.target.value)}
-                              placeholder="Example: Hydration habit ring starting at 5/8, live Tokyo weather, or 4 daily tasks…"
+                              placeholder="Example: Glass YouTube playlist widget, Spotify liked songs, or 4 tasks…"
                               className="w-full resize-none rounded-2xl px-3 py-2.5 text-xs leading-snug outline-none placeholder:opacity-65"
                               style={{
                                 backgroundColor: scheme.surfaceHigh,
                                 color: scheme.onSurface,
                               }}
                             />
+                          </div>
+
+                          {/* Link / installed app destination + open-mode selector */}
+                          <div className="flex flex-col gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <div
+                                className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-2xl px-2.5"
+                                style={{ backgroundColor: scheme.surfaceHigh }}
+                              >
+                                <Link2
+                                  className="h-3.5 w-3.5 shrink-0"
+                                  style={{ color: scheme.onSurfaceVariant }}
+                                  aria-hidden="true"
+                                />
+                                <input
+                                  id="apk-url"
+                                  data-testid="apk-url-input"
+                                  type="text"
+                                  value={urlInput}
+                                  onChange={(e) => setUrlInput(e.target.value)}
+                                  placeholder="Link (https://…) or app deep link"
+                                  className="min-w-0 flex-1 bg-transparent text-[11px] outline-none placeholder:opacity-65"
+                                  style={{ color: scheme.onSurface }}
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                data-testid="apk-pick-app-btn"
+                                onClick={() => setAppPickerTarget('create')}
+                                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-2xl px-2.5 text-[11px] font-semibold transition-opacity hover:opacity-85"
+                                style={{
+                                  backgroundColor: draftTargetPackage
+                                    ? scheme.primaryContainer
+                                    : scheme.surfaceHigh,
+                                  color: draftTargetPackage
+                                    ? scheme.onPrimaryContainer
+                                    : scheme.onSurface,
+                                }}
+                              >
+                                <AppWindow className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>Apps</span>
+                              </button>
+                              {isSafeWebUrl(normalizeTargetUri(urlInput)) && (
+                                <button
+                                  type="button"
+                                  onClick={handleFetchMeta}
+                                  disabled={fetchingMeta}
+                                  className="inline-flex h-9 shrink-0 items-center justify-center rounded-2xl px-2.5 text-[11px] font-semibold transition-opacity hover:opacity-85 disabled:opacity-50"
+                                  style={{
+                                    backgroundColor: scheme.secondaryContainer,
+                                    color: scheme.onSecondaryContainer,
+                                  }}
+                                >
+                                  {fetchingMeta ? '…' : 'Fetch'}
+                                </button>
+                              )}
+                            </div>
+
+                            {draftTargetPackage && (
+                              <div
+                                data-testid="apk-target-app-chip"
+                                className="flex items-center justify-between gap-2 rounded-2xl px-2.5 py-1.5"
+                                style={{
+                                  backgroundColor: scheme.primaryContainer,
+                                  color: scheme.onPrimaryContainer,
+                                }}
+                              >
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                  <div className="min-w-0">
+                                    <div className="truncate text-[11px] font-semibold">
+                                      App: {draftTargetAppName || draftTargetPackage}
+                                    </div>
+                                    <div className="truncate font-mono text-[9px] opacity-80">
+                                      {draftTargetPackage}
+                                    </div>
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  aria-label="Clear target app"
+                                  onClick={() => {
+                                    setDraftTargetPackage('');
+                                    setDraftTargetAppName('');
+                                  }}
+                                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
+                                >
+                                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                              </div>
+                            )}
+
+                            {(urlInput.trim() || draftTargetPackage) && (
+                              <div className="flex flex-col gap-1">
+                                <span
+                                  className="text-[10px] font-semibold"
+                                  style={{ color: scheme.onSurfaceVariant }}
+                                >
+                                  Open link in
+                                </span>
+                                <div
+                                  className="grid grid-cols-3 gap-1 rounded-full p-1"
+                                  style={{ backgroundColor: scheme.surfaceHigh }}
+                                >
+                                  {OPEN_MODES.map((m) => {
+                                    const active = draftOpenMode === m.id;
+                                    const compactLabel =
+                                      m.id === 'browser' ? 'Browser' : m.id === 'app' ? 'This app' : 'Auto';
+                                    return (
+                                      <button
+                                        key={m.id}
+                                        type="button"
+                                        data-testid={`apk-open-mode-${m.id}`}
+                                        aria-label={m.label}
+                                        title={m.hint}
+                                        onClick={() => setDraftOpenMode(m.id)}
+                                        className="rounded-full px-1.5 py-1.5 text-[10px] font-semibold transition-colors"
+                                        style={{
+                                          backgroundColor: active
+                                            ? scheme.primary
+                                            : 'transparent',
+                                          color: active
+                                            ? scheme.onPrimary
+                                            : scheme.onSurfaceVariant,
+                                        }}
+                                      >
+                                        {compactLabel}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
                           </div>
 
                           {draftImageUrl && (
@@ -1224,8 +1494,10 @@ export function AndroidAppPreview({
                               color: scheme.onSurfaceVariant,
                             }}
                           >
-                            <span>
-                              More options · {draftSizePreset} · {draftColorMode === 'dynamic' ? 'Dynamic' : 'AI palette'}
+                            <span className="truncate">
+                              More options · {draftSizePreset} ·{' '}
+                              {draftVisualStyle === 'auto' ? 'Auto style' : draftVisualStyle} ·{' '}
+                              {draftColorMode === 'dynamic' ? 'Dynamic' : 'AI palette'}
                             </span>
                             {showMoreOptions ? (
                               <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -1277,6 +1549,46 @@ export function AndroidAppPreview({
                                             }}
                                           >
                                             {s}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+
+                                  {/* Style & look */}
+                                  <div>
+                                    <div
+                                      className="mb-1.5 text-[10px] font-semibold"
+                                      style={{ color: scheme.onSurfaceVariant }}
+                                    >
+                                      Style &amp; look
+                                    </div>
+                                    <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
+                                      {(
+                                        [
+                                          { id: 'auto' as const, label: 'Auto' },
+                                          ...VISUAL_STYLES.map((s) => ({ id: s.id, label: s.label })),
+                                        ] as const
+                                      ).map((st) => {
+                                        const selected = draftVisualStyle === st.id;
+                                        return (
+                                          <button
+                                            key={st.id}
+                                            type="button"
+                                            data-testid={`apk-create-style-${st.id}`}
+                                            onClick={() => setDraftVisualStyle(st.id)}
+                                            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1 text-[10px] font-semibold transition-colors"
+                                            style={{
+                                              backgroundColor: selected
+                                                ? scheme.secondaryContainer
+                                                : scheme.surfaceHigh,
+                                              color: selected
+                                                ? scheme.onSecondaryContainer
+                                                : scheme.onSurfaceVariant,
+                                            }}
+                                          >
+                                            {selected && <Check className="h-3 w-3" aria-hidden="true" />}
+                                            {st.label}
                                           </button>
                                         );
                                       })}
@@ -1373,41 +1685,6 @@ export function AndroidAppPreview({
                                     <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
                                     {draftImageUrl ? 'Remove attached image' : 'Attach image from library'}
                                   </button>
-
-                                  {/* Optional link */}
-                                  <div className="flex items-center gap-2">
-                                    <div
-                                      className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-2xl px-3"
-                                      style={{ backgroundColor: scheme.surfaceHigh }}
-                                    >
-                                      <Link2
-                                        className="h-3.5 w-3.5 shrink-0"
-                                        style={{ color: scheme.onSurfaceVariant }}
-                                        aria-hidden="true"
-                                      />
-                                      <input
-                                        id="apk-url"
-                                        type="url"
-                                        value={urlInput}
-                                        onChange={(e) => setUrlInput(e.target.value)}
-                                        placeholder="Optional link https://…"
-                                        className="min-w-0 flex-1 bg-transparent text-[11px] outline-none placeholder:opacity-65"
-                                        style={{ color: scheme.onSurface }}
-                                      />
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={handleFetchMeta}
-                                      disabled={fetchingMeta}
-                                      className="inline-flex h-9 shrink-0 items-center justify-center rounded-2xl px-3 text-[11px] font-semibold transition-opacity hover:opacity-85 disabled:opacity-50"
-                                      style={{
-                                        backgroundColor: scheme.secondaryContainer,
-                                        color: scheme.onSecondaryContainer,
-                                      }}
-                                    >
-                                      {fetchingMeta ? '…' : 'Fetch'}
-                                    </button>
-                                  </div>
                                 </div>
                               </motion.div>
                             )}
@@ -1767,6 +2044,129 @@ export function AndroidAppPreview({
                                   }}
                                 />
                               </label>
+
+                              {/* Destination & Open Behavior inside Library Editor */}
+                              <div
+                                className="flex flex-col gap-2 rounded-2xl p-2.5"
+                                style={{ backgroundColor: `${scheme.surfaceHigh}99` }}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span
+                                    className="text-[10px] font-semibold"
+                                    style={{ color: scheme.primary }}
+                                  >
+                                    Destination &amp; open behavior
+                                  </span>
+                                  {(editingDraft.url || editingDraft.targetPackage) && (
+                                    <button
+                                      type="button"
+                                      data-testid="apk-editor-test-launch"
+                                      onClick={() => handleLaunchWidget(editingDraft)}
+                                      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                      style={{
+                                        backgroundColor: scheme.primaryContainer,
+                                        color: scheme.onPrimaryContainer,
+                                      }}
+                                    >
+                                      <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
+                                      Test
+                                    </button>
+                                  )}
+                                </div>
+                                <input
+                                  type="text"
+                                  data-testid="apk-editor-url"
+                                  value={editingDraft.url}
+                                  onChange={(e) =>
+                                    setEditingDraft({
+                                      ...editingDraft,
+                                      url: e.target.value.slice(0, 1024),
+                                    })
+                                  }
+                                  placeholder="https://… or spotify:… / obsidian://…"
+                                  className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                  style={{
+                                    backgroundColor: scheme.surfaceHigh,
+                                    color: scheme.onSurface,
+                                  }}
+                                />
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    data-testid="apk-editor-pick-app"
+                                    onClick={() => setAppPickerTarget('editor')}
+                                    className="inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-2.5 text-[11px] font-semibold"
+                                    style={{
+                                      backgroundColor: editingDraft.targetPackage
+                                        ? scheme.primaryContainer
+                                        : scheme.surfaceHigh,
+                                      color: editingDraft.targetPackage
+                                        ? scheme.onPrimaryContainer
+                                        : scheme.onSurface,
+                                    }}
+                                  >
+                                    <AppWindow className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                    <span className="truncate">
+                                      {editingDraft.targetPackage
+                                        ? editingDraft.targetAppName || editingDraft.targetPackage
+                                        : 'Pick installed app'}
+                                    </span>
+                                  </button>
+                                  {editingDraft.targetPackage && (
+                                    <button
+                                      type="button"
+                                      aria-label="Clear target app"
+                                      onClick={() =>
+                                        setEditingDraft({
+                                          ...editingDraft,
+                                          targetPackage: '',
+                                          targetAppName: '',
+                                        })
+                                      }
+                                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
+                                      style={{
+                                        backgroundColor: scheme.surfaceHigh,
+                                        color: scheme.onSurfaceVariant,
+                                      }}
+                                    >
+                                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                    </button>
+                                  )}
+                                </div>
+                                <div
+                                  className="grid grid-cols-3 gap-1 rounded-full p-1"
+                                  style={{ backgroundColor: scheme.surfaceHigh }}
+                                >
+                                  {OPEN_MODES.map((m) => {
+                                    const active = (editingDraft.openMode || 'auto') === m.id;
+                                    const compactLabel =
+                                      m.id === 'browser' ? 'Browser' : m.id === 'app' ? 'This app' : 'Auto';
+                                    return (
+                                      <button
+                                        key={m.id}
+                                        type="button"
+                                        data-testid={`apk-editor-open-mode-${m.id}`}
+                                        aria-label={m.label}
+                                        title={m.hint}
+                                        onClick={() =>
+                                          setEditingDraft({ ...editingDraft, openMode: m.id })
+                                        }
+                                        className="rounded-full px-1 py-1 text-[10px] font-semibold transition-colors"
+                                        style={{
+                                          backgroundColor: active
+                                            ? scheme.primary
+                                            : 'transparent',
+                                          color: active
+                                            ? scheme.onPrimary
+                                            : scheme.onSurfaceVariant,
+                                        }}
+                                      >
+                                        {compactLabel}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
 
                               {editingDraft.kind === 'progress' && (
                                 <div className="flex flex-col gap-2">
@@ -2268,6 +2668,7 @@ export function AndroidAppPreview({
                                         style={{ color: scheme.onSurfaceVariant }}
                                       >
                                         {item.kind} · {item.sizePreset} · {item.visualStyle || 'bento'}
+                                        {describeLinkTarget(item) ? ` · ${describeLinkTarget(item)}` : ''}
                                       </div>
                                     </div>
                                     <button
@@ -2895,11 +3296,34 @@ export function AndroidAppPreview({
                             scheme={scheme}
                             onUpdate={handleQuickUpdate}
                             onRefreshLive={handleRefreshLive}
+                            onLaunchTarget={handleLaunchWidget}
                             refreshing={refreshingLive}
                           />
                         </motion.div>
                       </AnimatePresence>
                     </motion.div>
+
+                    <AnimatePresence>
+                      {homeLaunchToast && (
+                        <motion.div
+                          key="home-launch-toast"
+                          data-testid="home-launch-toast"
+                          initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          exit={{ opacity: 0, y: 6, scale: 0.96 }}
+                          transition={PILL_SPRING}
+                          className="mt-3 w-full rounded-2xl border border-white/15 bg-black/75 px-3.5 py-2 text-left text-white shadow-lg backdrop-blur-md"
+                        >
+                          <div className="flex items-center gap-1.5 text-[10px] font-semibold text-[#A5D0BC]">
+                            <Globe className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span className="truncate">{homeLaunchToast.mode}</span>
+                          </div>
+                          <div className="mt-0.5 truncate font-mono text-[10px] text-white/80">
+                            {homeLaunchToast.destination}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
 
                     {/* Quick resize row on home screen */}
                     <div className="mt-5 inline-flex items-center gap-1 rounded-full bg-black/35 p-1 backdrop-blur-md">
@@ -3201,6 +3625,75 @@ export function AndroidAppPreview({
                 />
               </label>
 
+              <div className="flex flex-col gap-2 rounded-2xl border border-m3-outline-variant/60 bg-m3-surface p-3.5 sm:col-span-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-m3-primary">
+                    Link &amp; installed app target
+                  </span>
+                  {(design.url || design.targetPackage) && (
+                    <button
+                      type="button"
+                      data-testid="inspector-test-launch"
+                      onClick={() => handleLaunchWidget(design)}
+                      className="inline-flex items-center gap-1 rounded-full bg-m3-primary-container px-2.5 py-0.5 text-[10px] font-semibold text-m3-on-primary-container"
+                    >
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      Test open
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  data-testid="inspector-url-input"
+                  value={design.url}
+                  onChange={(e) => onUpdateDesign({ url: e.target.value })}
+                  placeholder="https://m.youtube.com/... or spotify:... / obsidian://..."
+                  className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface-low px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="inspector-pick-app"
+                    onClick={() => setAppPickerTarget('inspector')}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-full border border-m3-outline-variant bg-m3-surface-low px-3 text-xs font-medium text-m3-on-surface hover:bg-m3-surface-container"
+                  >
+                    <AppWindow className="h-3.5 w-3.5" aria-hidden="true" />
+                    {design.targetPackage
+                      ? `App: ${design.targetAppName || design.targetPackage}`
+                      : 'Pick installed phone app'}
+                  </button>
+                  {design.targetPackage && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateDesign({ targetPackage: '', targetAppName: '' })
+                      }
+                      className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs text-m3-on-surface-variant hover:text-m3-on-surface"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      Clear app
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {OPEN_MODES.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      data-testid={`inspector-open-mode-${m.id}`}
+                      onClick={() => onUpdateDesign({ openMode: m.id })}
+                      className={`rounded-xl py-1.5 text-xs font-medium transition-colors ${
+                        (design.openMode || 'auto') === m.id
+                          ? 'bg-m3-primary text-m3-on-primary'
+                          : 'border border-m3-outline-variant bg-m3-surface text-m3-on-surface-variant hover:text-m3-on-surface'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="flex flex-col gap-1.5 sm:col-span-2">
                 <span className="text-[11px] font-medium text-m3-on-surface-variant">
                   Visual style
@@ -3414,6 +3907,142 @@ export function AndroidAppPreview({
           </div>
         </div>
       </div>
+
+      {/* Installed Phone Apps & Deep-Link Picker Modal */}
+      <AnimatePresence>
+        {appPickerTarget !== null && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+            onClick={() => setAppPickerTarget(null)}
+          >
+            <motion.div
+              data-testid="installed-app-picker-modal"
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 10 }}
+              transition={STUDIO_SPRING}
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[82vh] w-full max-w-md flex-col gap-3 overflow-hidden rounded-3xl border border-m3-outline-variant bg-m3-surface-low p-5 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-base font-semibold text-m3-on-surface">
+                    Pick installed phone app
+                  </h3>
+                  <p className="text-xs text-m3-on-surface-variant">
+                    Launch an app directly or jump to a specific deep-link screen inside it.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close app picker"
+                  onClick={() => setAppPickerTarget(null)}
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-m3-surface-container text-m3-on-surface-variant hover:text-m3-on-surface"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="flex h-10 items-center gap-2 rounded-2xl border border-m3-outline-variant bg-m3-surface px-3">
+                <Search className="h-4 w-4 shrink-0 text-m3-on-surface-variant" aria-hidden="true" />
+                <input
+                  type="text"
+                  data-testid="app-picker-search"
+                  value={appSearch}
+                  onChange={(e) => setAppSearch(e.target.value)}
+                  placeholder="Search installed apps or package ID…"
+                  className="min-w-0 flex-1 bg-transparent text-xs text-m3-on-surface outline-none"
+                />
+              </div>
+
+              <div className="studio-scroll flex flex-1 flex-col gap-2 overflow-y-auto pr-1">
+                {SIMULATED_INSTALLED_APPS.filter((app) => {
+                  const q = appSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    app.appName.toLowerCase().includes(q) ||
+                    app.packageName.toLowerCase().includes(q) ||
+                    app.category.toLowerCase().includes(q)
+                  );
+                }).map((app) => (
+                  <div
+                    key={app.packageName}
+                    data-testid={`app-picker-item-${app.packageName}`}
+                    className="flex flex-col gap-2 rounded-2xl border border-m3-outline-variant/60 bg-m3-surface p-3"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-sm font-semibold text-m3-on-surface">
+                            {app.appName}
+                          </span>
+                          <span className="rounded-full bg-m3-surface-container px-2 py-0.5 text-[10px] font-medium text-m3-on-surface-variant">
+                            {app.category}
+                          </span>
+                        </div>
+                        <div className="truncate font-mono text-[11px] text-m3-on-surface-variant">
+                          {app.packageName}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => applySelectedApp(app.packageName, app.appName)}
+                        className="shrink-0 rounded-full bg-m3-primary px-3 py-1.5 text-xs font-semibold text-m3-on-primary"
+                      >
+                        Select
+                      </button>
+                    </div>
+                    {app.exampleDeepLink && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          data-testid={`app-picker-deeplink-${app.packageName}`}
+                          onClick={() =>
+                            applySelectedApp(app.packageName, app.appName, app.exampleDeepLink)
+                          }
+                          className="max-w-full truncate rounded-full border border-m3-outline-variant/70 bg-m3-surface-low px-2.5 py-1 text-[10px] font-medium text-m3-on-surface hover:border-m3-primary"
+                          title={app.exampleDeepLink}
+                        >
+                          Use deep link:{' '}
+                          <span className="font-mono opacity-80">{app.exampleDeepLink}</span>
+                        </button>
+                        {app.deepLinkHint && (
+                          <span className="text-[10px] text-m3-on-surface-variant">
+                            {app.deepLinkHint}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2 border-t border-m3-outline-variant/50 pt-3">
+                <input
+                  type="text"
+                  value={customPkgInput}
+                  onChange={(e) => setCustomPkgInput(e.target.value)}
+                  placeholder="Custom Android package (e.g. com.reddit.frontpage)"
+                  className="h-9 min-w-0 flex-1 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 font-mono text-xs text-m3-on-surface outline-none focus:border-m3-primary"
+                />
+                <button
+                  type="button"
+                  disabled={!customPkgInput.trim().includes('.')}
+                  onClick={() =>
+                    applySelectedApp(customPkgInput.trim(), customPkgInput.trim())
+                  }
+                  className="h-9 shrink-0 rounded-full bg-m3-secondary-container px-3.5 text-xs font-semibold text-m3-on-secondary-container disabled:opacity-45"
+                >
+                  Use ID
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </section>
     </MotionConfig>
   );

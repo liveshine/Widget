@@ -3,15 +3,18 @@ import {
   ArrowUpRight,
   Check,
   Disc3,
+  Globe,
   Image as ImageIcon,
   Minus,
   Plus,
   RefreshCw,
+  Smartphone,
 } from 'lucide-react';
 import { bestOnColor, ensureReadableText, type M3ColorScheme } from '../utils/materialTheme';
 import {
   adjustProgress,
   completedCount,
+  describeLinkTarget,
   getCustomPropBool,
   getCustomPropValue,
   normalizedChecked,
@@ -27,6 +30,7 @@ interface WidgetRendererProps {
   compactPreview?: boolean;
   onUpdate?: (next: WidgetDesign) => void;
   onRefreshLive?: (design: WidgetDesign) => void;
+  onLaunchTarget?: (design: WidgetDesign, overrideUrl?: string) => void;
   refreshing?: boolean;
 }
 
@@ -169,6 +173,7 @@ export function WidgetRenderer({
   compactPreview = false,
   onUpdate,
   onRefreshLive,
+  onLaunchTarget,
   refreshing = false,
 }: WidgetRendererProps) {
   const [imgFailed, setImgFailed] = useState(false);
@@ -253,6 +258,9 @@ export function WidgetRenderer({
   const showSubtitle = getCustomPropBool(design, 'showSubtitle', true);
   const density = getCustomPropValue(design, 'density', 'cozy');
   const tightPad = density === 'compact';
+  const targetChip = describeLinkTarget(design);
+  const isBrowserTarget = design.openMode === 'browser';
+  const canLaunch = Boolean(onLaunchTarget && (design.url || design.targetPackage));
 
   const actionTiles =
     design.actions.length > 0
@@ -267,6 +275,20 @@ export function WidgetRenderer({
       data-size={size}
       data-visual-style={style}
       data-density={density}
+      data-open-mode={design.openMode || 'auto'}
+      onClick={canLaunch ? () => onLaunchTarget?.(design) : undefined}
+      role={canLaunch ? 'button' : undefined}
+      tabIndex={canLaunch ? 0 : undefined}
+      onKeyDown={
+        canLaunch
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onLaunchTarget?.(design);
+              }
+            }
+          : undefined
+      }
       style={{
         backgroundColor: baseBg,
         backgroundImage: gradientImage,
@@ -274,8 +296,8 @@ export function WidgetRenderer({
         borderColor,
       }}
       className={`relative flex flex-col justify-between overflow-hidden border shadow-xl shadow-black/20 transition-all duration-200 ${
-        style === 'glass' ? 'backdrop-blur-xl' : ''
-      } ${radiusClass} ${sizeClass} ${
+        canLaunch ? 'cursor-pointer active:scale-[0.99]' : ''
+      } ${style === 'glass' ? 'backdrop-blur-xl' : ''} ${radiusClass} ${sizeClass} ${
         compact
           ? tightPad
             ? 'px-3 py-2'
@@ -304,8 +326,8 @@ export function WidgetRenderer({
         />
       )}
 
-      {/* Top row: Eyebrow pill + Completion counter / Live refresh / tiny artwork thumb */}
-      {!compact && design.kind !== 'image' && ((showEyebrow && design.eyebrow) || hasLive || design.kind === 'list' || hasImage) && (
+      {/* Top row: Eyebrow pill + target routing badge / Completion counter / Live refresh / tiny artwork thumb */}
+      {!compact && design.kind !== 'image' && ((showEyebrow && design.eyebrow) || targetChip || hasLive || design.kind === 'list' || hasImage) && (
         <div className={`relative ${tightPad ? 'mb-1' : 'mb-1.5'} flex items-center justify-between gap-2`}>
           <div className="flex min-w-0 items-center gap-1.5">
             {hasImage && design.kind !== 'media' && !square && (
@@ -331,12 +353,25 @@ export function WidgetRenderer({
                 />
                 <span className="truncate">{design.eyebrow}</span>
               </span>
+            ) : targetChip ? (
+              <span
+                data-testid="widget-target-pill"
+                className="inline-flex max-w-[160px] items-center gap-1 truncate rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                style={{ backgroundColor: innerTileBg, color: accent }}
+              >
+                {isBrowserTarget ? (
+                  <Globe className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <Smartphone className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                )}
+                <span className="truncate">{targetChip}</span>
+              </span>
             ) : (
               <span />
             )}
           </div>
 
-          {design.kind === 'list' && design.items.length > 0 && (
+          {design.kind === 'list' && design.items.length > 0 ? (
             <span
               data-testid="widget-checklist-count"
               className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums"
@@ -344,9 +379,7 @@ export function WidgetRenderer({
             >
               {doneCount}/{design.items.length}
             </span>
-          )}
-
-          {hasLive && (
+          ) : hasLive ? (
             <button
               type="button"
               data-testid="widget-refresh-btn"
@@ -365,7 +398,20 @@ export function WidgetRenderer({
               />
               {!square && <span>{refreshing ? 'Syncing' : 'Refresh'}</span>}
             </button>
-          )}
+          ) : showEyebrow && design.eyebrow && targetChip && !square ? (
+            <span
+              data-testid="widget-target-pill"
+              className="inline-flex max-w-[140px] shrink-0 items-center gap-1 truncate text-[10px] font-medium"
+              style={{ color: muted }}
+            >
+              {isBrowserTarget ? (
+                <Globe className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <Smartphone className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+              )}
+              <span className="truncate">{targetChip}</span>
+            </span>
+          ) : null}
         </div>
       )}
 
@@ -865,11 +911,17 @@ export function WidgetRenderer({
               {actionTiles.map((act, idx) => (
                 <a
                   key={`${act.label}-${idx}`}
-                  href={act.url || undefined}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={(e) => e.stopPropagation()}
-                  className={`flex items-center justify-between gap-1 rounded-2xl font-semibold transition-transform active:scale-[0.97] ${
+                  href={onLaunchTarget ? undefined : act.url || undefined}
+                  target={onLaunchTarget ? undefined : '_blank'}
+                  rel={onLaunchTarget ? undefined : 'noreferrer'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (onLaunchTarget) {
+                      e.preventDefault();
+                      onLaunchTarget(design, act.url || design.url);
+                    }
+                  }}
+                  className={`flex cursor-pointer items-center justify-between gap-1 rounded-2xl font-semibold transition-transform active:scale-[0.97] ${
                     compact ? 'px-2.5 py-1.5 text-[11px]' : tall ? 'px-3.5 py-3 text-[13px]' : 'px-3 py-2 text-[12px]'
                   }`}
                   style={{
@@ -1021,7 +1073,7 @@ export function WidgetRenderer({
         )}
       </div>
 
-      {/* Primary action pill only on legacy non-interactive cards */}
+      {/* Primary action pill on text/image/media/calendar cards */}
       {!compact &&
         !['progress', 'list', 'clock', 'actions', 'metric'].includes(design.kind) && (
           <div className={`relative flex items-center gap-2 ${square ? 'mt-1.5' : 'mt-2.5'}`}>
@@ -1031,9 +1083,9 @@ export function WidgetRenderer({
             >
               {design.buttonLabel || 'Open'}
             </span>
-            {design.url && !square && (
+            {(targetChip || design.url) && !square && (
               <span className="truncate text-[10px]" style={{ color: muted }}>
-                {design.url.replace(/^https?:\/\//, '').split('/')[0]}
+                {targetChip || design.url.replace(/^https?:\/\//, '').split('/')[0]}
               </span>
             )}
           </div>

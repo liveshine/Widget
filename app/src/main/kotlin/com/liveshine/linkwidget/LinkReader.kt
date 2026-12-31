@@ -12,11 +12,16 @@ data class LinkMetadata(
 
 object LinkReader {
     fun read(url: String): LinkMetadata {
-        val fallback = try { URL(url).host.removePrefix("www.") } catch (_: Exception) { url }
+        val cleaned = WidgetDesign.normalizeTargetUri(url)
+        if (!WidgetDesign.isWebUrl(cleaned)) {
+            val schemeLabel = cleaned.substringBefore(':', "App").replaceFirstChar { it.uppercase() }
+            return LinkMetadata(cleaned, "$schemeLabel shortcut", "", "")
+        }
+        val fallback = try { URL(cleaned).host.removePrefix("www.") } catch (_: Exception) { cleaned }
         var title = fallback
         var description = ""
         var imageUrl = ""
-        val conn = URL(url).openConnection() as HttpURLConnection
+        val conn = URL(cleaned).openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "GET"
             conn.instanceFollowRedirects = true

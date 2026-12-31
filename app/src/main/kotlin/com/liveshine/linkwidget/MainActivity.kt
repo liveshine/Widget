@@ -32,6 +32,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +43,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,6 +54,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -65,10 +68,13 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
@@ -180,8 +186,12 @@ private fun WidgetStudioApp(
 
     var tab by remember { mutableIntStateOf(0) }
     var url by remember { mutableStateOf("") }
+    var openMode by remember { mutableStateOf(WidgetDesign.OPEN_AUTO) }
+    var targetPackage by remember { mutableStateOf("") }
+    var targetAppName by remember { mutableStateOf("") }
     var prompt by remember { mutableStateOf("") }
     var template by remember { mutableStateOf("auto") }
+    var visualStyle by remember { mutableStateOf("auto") }
     var sizePreset by remember { mutableStateOf("4x2") }
     var colorMode by remember { mutableStateOf(WidgetDesign.COLOR_DYNAMIC) }
     var imageUri by remember { mutableStateOf("") }
@@ -443,13 +453,30 @@ private fun WidgetStudioApp(
                 onStartUpdate = { update -> launchUpdate(update) },
                 url = url,
                 onUrlChange = { url = it },
+                openMode = openMode,
+                onOpenModeChange = { openMode = it },
+                targetPackage = targetPackage,
+                targetAppName = targetAppName,
+                onSelectTargetApp = { pkg, appName, suggestedUri ->
+                    targetPackage = pkg
+                    targetAppName = appName
+                    if (!suggestedUri.isNullOrBlank() && url.isBlank()) {
+                        url = suggestedUri
+                    }
+                    if (pkg.isNotBlank() && openMode == WidgetDesign.OPEN_AUTO) {
+                        openMode = WidgetDesign.OPEN_APP
+                    } else if (pkg.isBlank() && openMode == WidgetDesign.OPEN_APP && WidgetDesign.isWebUrl(WidgetDesign.normalizeTargetUri(url))) {
+                        openMode = WidgetDesign.OPEN_AUTO
+                    }
+                },
                 isFetchingLink = isFetchingLink,
                 onFetchLink = {
-                    val cleaned = url.trim().let {
-                        if (it.isBlank()) "" else if (it.startsWith("http")) it else "https://$it"
-                    }
-                    if (cleaned.isBlank() || !WidgetDesign.isWebUrl(cleaned)) {
-                        scope.launch { snackbar.showSnackbar("Enter a valid https:// link first.") }
+                    val cleaned = WidgetDesign.normalizeTargetUri(url)
+                    if (cleaned.isBlank() || !WidgetDesign.isSafeTargetUri(cleaned)) {
+                        scope.launch { snackbar.showSnackbar("Enter a valid link or app deep link first.") }
+                    } else if (!WidgetDesign.isWebUrl(cleaned)) {
+                        url = cleaned
+                        scope.launch { snackbar.showSnackbar("App deep link ready — tap Generate or pick an app.") }
                     } else {
                         isFetchingLink = true
                         scope.launch {
@@ -478,6 +505,8 @@ private fun WidgetStudioApp(
                 onPromptChange = { prompt = it },
                 template = template,
                 onTemplateSelect = { selected -> template = selected },
+                visualStyle = visualStyle,
+                onVisualStyleSelect = { selected -> visualStyle = selected },
                 sizePreset = sizePreset,
                 onSizeChange = { sizePreset = it },
                 colorMode = colorMode,
@@ -495,29 +524,48 @@ private fun WidgetStudioApp(
                         isGenerating = true
                         scope.launch {
                             try {
-                                val cleanedUrl = url.trim().let {
-                                    if (it.isBlank()) "" else if (it.startsWith("http")) it else "https://$it"
-                                }
+                                val cleanedUrl = WidgetDesign.normalizeTargetUri(url)
+                                val safeUrl = if (cleanedUrl.isNotBlank() && WidgetDesign.isSafeTargetUri(cleanedUrl)) cleanedUrl else ""
                                 val (result, usedModel) = withContext(Dispatchers.IO) {
-                                    val meta = if (cleanedUrl.isNotBlank()) {
-                                        runCatching { LinkReader.read(cleanedUrl) }
-                                            .getOrElse { LinkMetadata(cleanedUrl, "Widget", "", "") }
-                                    } else LinkMetadata("", prompt.take(46), "", "")
+                                    val meta = when {
+                                        WidgetDesign.isWebUrl(safeUrl) -> runCatching { LinkReader.read(safeUrl) }
+                                            .getOrElse { LinkMetadata(safeUrl, "Web link", "", "") }
+                                        safeUrl.isNotBlank() -> LinkMetadata(safeUrl, targetAppName.ifBlank { prompt.take(46).ifBlank { "App shortcut" } }, "", "")
+                                        else -> LinkMetadata("", targetAppName.ifBlank { prompt.take(46) }, "", "")
+                                    }
 
                                     val outcome = GeminiClient.generate(
                                         apiKey = key,
                                         model = activeModel,
-                                        instruction = prompt.ifBlank { "Clean Material 3 widget." },
+                                        instruction = prompt.ifBlank {
+                                            when {
+                                                targetAppName.isNotBlank() && safeUrl.isNotBlank() -> "Widget opening $targetAppName to $safeUrl"
+                                                targetAppName.isNotBlank() -> "Quick launch widget for $targetAppName"
+                                                safeUrl.isNotBlank() -> "Styled link widget for $safeUrl"
+                                                else -> "Clean Material 3 widget."
+                                            }
+                                        },
                                         metadata = meta,
                                         imageUri = imageUri,
                                         sizePreset = sizePreset,
                                         templateHint = template,
+                                        visualStyleHint = visualStyle,
                                         colorMode = colorMode,
                                         isDarkTheme = darkTheme,
-                                        effort = activeEffort
+                                        effort = activeEffort,
+                                        openModeHint = openMode,
+                                        targetPackageHint = targetPackage,
+                                        targetAppNameHint = targetAppName
                                     )
                                     val cachedPath = WidgetImageCache.cacheIfNeeded(context, outcome.design)
-                                    outcome.design.copy(cachedImagePath = cachedPath, createdByAi = true) to outcome.usedModel
+                                    outcome.design.copy(
+                                        url = safeUrl,
+                                        openMode = if (openMode != WidgetDesign.OPEN_AUTO) openMode else outcome.design.openMode,
+                                        targetPackage = targetPackage,
+                                        targetAppName = targetAppName,
+                                        cachedImagePath = cachedPath,
+                                        createdByAi = true
+                                    ) to outcome.usedModel
                                 }
                                 if (usedModel != activeModel) {
                                     activeModel = usedModel
@@ -556,12 +604,17 @@ private fun WidgetStudioApp(
                     }
                 },
                 onSaveEdited = { edited ->
-                    WidgetPreferences.updateWidgetAndLibrary(context, -1, edited)
-                    if (latest?.id == edited.id) latest = edited
+                    val normalizedEdited = edited.copy(
+                        url = WidgetDesign.normalizeTargetUri(edited.url).let { if (WidgetDesign.isSafeTargetUri(it)) it else "" },
+                        targetPackage = WidgetDesign.sanitizePackageName(edited.targetPackage),
+                        openMode = WidgetDesign.sanitizeOpenMode(edited.openMode)
+                    )
+                    WidgetPreferences.updateWidgetAndLibrary(context, -1, normalizedEdited)
+                    if (latest?.id == normalizedEdited.id) latest = normalizedEdited
                     recent = WidgetPreferences.getRecent(context)
                     scope.launch {
                         LinkGlanceWidget().updateAll(context)
-                        snackbar.showSnackbar("Saved changes to ${edited.title}")
+                        snackbar.showSnackbar("Saved changes to ${normalizedEdited.title}")
                     }
                 },
                 onRefreshLive = { target ->
@@ -576,6 +629,12 @@ private fun WidgetStudioApp(
                         } catch (e: Exception) {
                             snackbar.showSnackbar("Live refresh failed: ${e.message ?: "try again"}")
                         }
+                    }
+                },
+                onTestLaunch = { target ->
+                    val err = LinkLauncher.openInAppOrBrowser(context, target)
+                    if (err != null) {
+                        scope.launch { snackbar.showSnackbar(err) }
                     }
                 },
                 onPin = { target ->
@@ -785,12 +844,19 @@ private fun CreateScreen(
     onStartUpdate: (AppUpdate) -> Unit,
     url: String,
     onUrlChange: (String) -> Unit,
+    openMode: String,
+    onOpenModeChange: (String) -> Unit,
+    targetPackage: String,
+    targetAppName: String,
+    onSelectTargetApp: (String, String, String?) -> Unit,
     isFetchingLink: Boolean,
     onFetchLink: () -> Unit,
     prompt: String,
     onPromptChange: (String) -> Unit,
     template: String,
     onTemplateSelect: (String) -> Unit,
+    visualStyle: String,
+    onVisualStyleSelect: (String) -> Unit,
     sizePreset: String,
     onSizeChange: (String) -> Unit,
     colorMode: String,
@@ -804,21 +870,39 @@ private fun CreateScreen(
     val scheme = MaterialTheme.colorScheme
     var promptGoal by remember { mutableStateOf<String?>(null) }
     var showMoreOptions by remember { mutableStateOf(false) }
+    var showAppPicker by remember { mutableStateOf(false) }
     val selectedThumb = rememberUriBitmap(imageUri)
 
-    val templates = listOf("auto", "progress", "list", "metric", "clock", "calendar", "actions")
+    if (showAppPicker) {
+        InstalledAppPickerDialog(
+            selectedPackage = targetPackage,
+            onDismiss = { showAppPicker = false },
+            onSelect = { pkg, appName, exampleUri ->
+                onSelectTargetApp(pkg, appName, exampleUri)
+                showAppPicker = false
+            }
+        )
+    }
+
+    val templates = listOf("auto", "progress", "list", "metric", "clock", "calendar", "actions", "media", "image", "text")
+    val visualStyles = listOf("auto", WidgetDesign.STYLE_BENTO, WidgetDesign.STYLE_GLASS, WidgetDesign.STYLE_BOLD, WidgetDesign.STYLE_MINIMAL)
     val sizes = listOf("2x1", "2x2", "4x2", "4x3")
     val colorModes = listOf(
         Triple(WidgetDesign.COLOR_DYNAMIC, "Dynamic", Icons.Rounded.Palette),
         Triple(WidgetDesign.COLOR_AI, "AI palette", Icons.Rounded.AutoAwesome)
     )
+    val openModes = listOf(
+        WidgetDesign.OPEN_AUTO to "Auto",
+        WidgetDesign.OPEN_BROWSER to "Default browser",
+        WidgetDesign.OPEN_APP to "Installed app"
+    )
     val goals = listOf(
         Triple("Habit ring", "progress", "Interactive Bento habit ring tracking 8 glasses a day, starting at 5/8 with −/+ buttons"),
         Triple("Checklist", "list", "Interactive Bento checklist with 4 concise daily tasks that can be ticked on the home screen"),
+        Triple("Browser link", "actions", "Styled quick-open card for this web link that always opens in my default browser"),
+        Triple("App shortcut", "media", "Custom styled widget launching directly into my selected installed phone app"),
         Triple("Live weather", "metric", "Glass live weather widget with Open-Meteo temperature, condition, and trend sparkline"),
-        Triple("Live crypto", "metric", "Glass live Bitcoin price widget showing BTC/USD, 24h change, and sparkline"),
-        Triple("Calm clock", "clock", "Minimal Bento digital clock with a calm focus window chip"),
-        Triple("Link grid", "actions", "Bold Bento 2x2 shortcut hub with 4 quick-launch tiles")
+        Triple("Calm clock", "clock", "Minimal Bento digital clock with a calm focus window chip")
     )
 
     val fieldColors = TextFieldDefaults.colors(
@@ -840,6 +924,7 @@ private fun CreateScreen(
         append(sizePreset)
         append(" · ")
         append(if (colorMode == WidgetDesign.COLOR_DYNAMIC) "Dynamic" else "AI palette")
+        if (visualStyle != "auto") append(" · ${visualStyle.replaceFirstChar { it.uppercase() }}")
         if (template != "auto") append(" · ${template.replaceFirstChar { it.uppercase() }}")
         if (imageUri.isNotBlank()) append(" · Image")
     }
@@ -980,7 +1065,7 @@ private fun CreateScreen(
                         },
                         placeholder = {
                             Text(
-                                "e.g. Daily water tracker 5/8, Tokyo weather, or 4 tasks…",
+                                "e.g. YouTube playlist card in Glass style, Spotify liked songs, or daily tasks…",
                                 fontSize = 14.sp
                             )
                         },
@@ -990,6 +1075,129 @@ private fun CreateScreen(
                         colors = fieldColors,
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    // Compact link / installed app target + open behavior selector
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            TextField(
+                                value = url,
+                                onValueChange = onUrlChange,
+                                leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                placeholder = { Text("Link or app deep link (optional)", fontSize = 13.sp) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = fieldColors,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilledTonalButton(
+                                onClick = { showAppPicker = true },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = if (targetPackage.isNotBlank()) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                                    contentColor = if (targetPackage.isNotBlank()) scheme.onPrimaryContainer else scheme.onSurface
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier.height(50.dp)
+                            ) {
+                                Icon(Icons.Rounded.Apps, contentDescription = "Pick installed app", modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Apps", fontWeight = FontWeight.SemiBold)
+                            }
+                            if (WidgetDesign.isWebUrl(WidgetDesign.normalizeTargetUri(url))) {
+                                FilledTonalButton(
+                                    onClick = onFetchLink,
+                                    enabled = !isFetchingLink,
+                                    shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(50.dp)
+                                ) {
+                                    if (isFetchingLink) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        Text("Fetch", fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (targetPackage.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = scheme.primaryContainer.copy(alpha = 0.72f),
+                                contentColor = scheme.onPrimaryContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Apps, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "Target app: ${targetAppName.ifBlank { targetPackage }}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            targetPackage,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = scheme.onPrimaryContainer.copy(alpha = 0.75f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onSelectTargetApp("", "", null) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Clear target app", modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        if (url.isNotBlank() || targetPackage.isNotBlank()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text("Open link in", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(scheme.surfaceContainerHigh)
+                                        .padding(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    openModes.forEach { (modeId, label) ->
+                                        val active = openMode == modeId
+                                        Surface(
+                                            onClick = { onOpenModeChange(modeId) },
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (active) scheme.primary else Color.Transparent,
+                                            contentColor = if (active) scheme.onPrimary else scheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     if (imageUri.isNotBlank()) {
                         Surface(
@@ -1112,6 +1320,30 @@ private fun CreateScreen(
                             }
 
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Style & look", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(visualStyles) { styleKey ->
+                                        val selected = visualStyle == styleKey
+                                        Surface(
+                                            onClick = { onVisualStyleSelect(styleKey) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                                            contentColor = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                if (selected) Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(13.dp))
+                                                Text(styleKey.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("Color source", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
                                 Row(
                                     modifier = Modifier
@@ -1169,7 +1401,7 @@ private fun CreateScreen(
                             }
 
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Image & optional link", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                                Text("Image", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
                                 FilledTonalButton(
                                     onClick = onPickImage,
                                     shape = RoundedCornerShape(14.dp),
@@ -1182,34 +1414,6 @@ private fun CreateScreen(
                                     Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(17.dp))
                                     Spacer(Modifier.width(8.dp))
                                     Text(if (imageUri.isBlank()) "Choose image from gallery" else "Change attached image", fontWeight = FontWeight.SemiBold)
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    TextField(
-                                        value = url,
-                                        onValueChange = onUrlChange,
-                                        placeholder = { Text("https://example.com (optional)", fontSize = 13.sp) },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(14.dp),
-                                        colors = fieldColors,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    FilledTonalButton(
-                                        onClick = onFetchLink,
-                                        enabled = !isFetchingLink,
-                                        shape = RoundedCornerShape(14.dp),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                        modifier = Modifier.height(50.dp)
-                                    ) {
-                                        if (isFetchingLink) {
-                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                        } else {
-                                            Text("Fetch", fontWeight = FontWeight.SemiBold)
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -1377,7 +1581,8 @@ private fun MiniWidgetCanvas(
                 ),
                 verticalArrangement = Arrangement.spacedBy(if (compact || tightDensity) 4.dp else 8.dp)
             ) {
-                if (!compact && activeDesign.kind != "image" && (showEyebrow || (previewKind == "list" && activeDesign.items.isNotEmpty()) || (activeDesign.liveSource != WidgetDesign.LIVE_NONE && latest != null))) {
+                val targetChip = activeDesign.describeTarget()
+                if (!compact && activeDesign.kind != "image" && (showEyebrow || targetChip.isNotBlank() || (previewKind == "list" && activeDesign.items.isNotEmpty()) || (activeDesign.liveSource != WidgetDesign.LIVE_NONE && latest != null))) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1385,7 +1590,8 @@ private fun MiniWidgetCanvas(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f, fill = false)
                         ) {
                             if (attachedBitmap != null && activeDesign.kind != "media" && !square) {
                                 Image(
@@ -1437,6 +1643,15 @@ private fun MiniWidgetCanvas(
                                     }
                                 }
                             }
+                        } else if (targetChip.isNotBlank() && !square) {
+                            Text(
+                                targetChip,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = mutedColor,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -1765,6 +1980,7 @@ private fun LibraryScreen(
     onSelect: (WidgetDesign) -> Unit,
     onSaveEdited: (WidgetDesign) -> Unit,
     onRefreshLive: (WidgetDesign) -> Unit,
+    onTestLaunch: (WidgetDesign) -> Unit,
     onPin: (WidgetDesign) -> Unit,
     onDuplicate: (WidgetDesign) -> Unit,
     onNewWidget: () -> Unit,
@@ -1855,6 +2071,7 @@ private fun LibraryScreen(
                 CustomizeWidgetCard(
                     design = activeEditor,
                     onChange = { editingDraft = it },
+                    onTestLaunch = { onTestLaunch(activeEditor) },
                     onApply = {
                         onSaveEdited(activeEditor)
                         editingDraft = null
@@ -2100,10 +2317,36 @@ private fun SettingsIconBadge(icon: ImageVector) {
 private fun CustomizeWidgetCard(
     design: WidgetDesign,
     onChange: (WidgetDesign) -> Unit,
+    onTestLaunch: () -> Unit,
     onApply: () -> Unit,
     onCancel: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    var showAppPicker by remember { mutableStateOf(false) }
+
+    if (showAppPicker) {
+        InstalledAppPickerDialog(
+            selectedPackage = design.targetPackage,
+            onDismiss = { showAppPicker = false },
+            onSelect = { pkg, appName, exampleUri ->
+                val nextUrl = if (!exampleUri.isNullOrBlank() && design.url.isBlank()) exampleUri else design.url
+                val nextMode = when {
+                    pkg.isNotBlank() && design.openMode == WidgetDesign.OPEN_AUTO -> WidgetDesign.OPEN_APP
+                    pkg.isBlank() && design.openMode == WidgetDesign.OPEN_APP && WidgetDesign.isWebUrl(WidgetDesign.normalizeTargetUri(nextUrl)) -> WidgetDesign.OPEN_AUTO
+                    else -> design.openMode
+                }
+                onChange(
+                    design.copy(
+                        targetPackage = pkg,
+                        targetAppName = appName,
+                        url = nextUrl,
+                        openMode = nextMode
+                    )
+                )
+                showAppPicker = false
+            }
+        )
+    }
     val fieldColors = TextFieldDefaults.colors(
         focusedContainerColor = scheme.surfaceContainerHigh,
         unfocusedContainerColor = scheme.surfaceContainerHigh,
@@ -2314,6 +2557,117 @@ private fun CustomizeWidgetCard(
                 colors = fieldColors,
                 modifier = Modifier.fillMaxWidth()
             )
+
+            // Destination & open-mode controls
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(scheme.surfaceContainerHigh.copy(alpha = 0.55f))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Destination & open behavior",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (design.url.isNotBlank() || design.targetPackage.isNotBlank()) {
+                        Surface(
+                            onClick = onTestLaunch,
+                            shape = RoundedCornerShape(999.dp),
+                            color = scheme.primaryContainer,
+                            contentColor = scheme.onPrimaryContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp))
+                                Text("Test", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+                TextField(
+                    value = design.url,
+                    onValueChange = { onChange(design.copy(url = it.take(1024))) },
+                    label = { Text("Link or app deep link URI", fontSize = 11.sp) },
+                    placeholder = { Text("https://… or spotify:… / obsidian://…", fontSize = 12.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilledTonalButton(
+                        onClick = { showAppPicker = true },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = scheme.surfaceContainerHigh,
+                            contentColor = scheme.onSurface
+                        ),
+                        modifier = Modifier.weight(1f).height(42.dp)
+                    ) {
+                        Icon(Icons.Rounded.Apps, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (design.targetPackage.isBlank()) "Pick installed app"
+                            else design.targetAppName.ifBlank { design.targetPackage },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (design.targetPackage.isNotBlank()) {
+                        IconButton(
+                            onClick = { onChange(design.copy(targetPackage = "", targetAppName = "")) },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear app", modifier = Modifier.size(17.dp))
+                        }
+                    }
+                }
+                val openModeChoices = listOf(
+                    WidgetDesign.OPEN_AUTO to "Auto",
+                    WidgetDesign.OPEN_BROWSER to "Default browser",
+                    WidgetDesign.OPEN_APP to "Installed app"
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(scheme.surfaceContainerHigh)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    openModeChoices.forEach { (id, label) ->
+                        val active = design.openMode == id
+                        Surface(
+                            onClick = { onChange(design.copy(openMode = id)) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) scheme.primary else Color.Transparent,
+                            contentColor = if (active) scheme.onPrimary else scheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
 
             val sizes = listOf("2x1", "2x2", "4x2", "4x3")
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2595,6 +2949,173 @@ private fun CustomizeWidgetCard(
             }
         }
     }
+}
+
+@Composable
+private fun InstalledAppPickerDialog(
+    selectedPackage: String,
+    onDismiss: () -> Unit,
+    onSelect: (packageName: String, appName: String, suggestedUri: String?) -> Unit
+) {
+    val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    var query by remember { mutableStateOf("") }
+    var apps by remember { mutableStateOf<List<InstalledAppInfo>?>(null) }
+
+    LaunchedEffect(Unit) {
+        apps = withContext(Dispatchers.IO) { LinkLauncher.loadInstalledApps(context) }
+    }
+
+    val loaded = apps
+    val filtered = remember(loaded, query) {
+        val list = loaded.orEmpty()
+        val q = query.trim().lowercase()
+        if (q.isBlank()) list
+        else list.filter { it.appName.lowercase().contains(q) || it.packageName.lowercase().contains(q) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Pick installed phone app") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                TextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    placeholder = { Text("Search apps or package name…", fontSize = 13.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = scheme.surfaceContainerHigh,
+                        unfocusedContainerColor = scheme.surfaceContainerHigh,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (loaded == null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Loading installed apps…", style = MaterialTheme.typography.bodySmall)
+                    }
+                } else if (filtered.isEmpty()) {
+                    Text(
+                        "No matching apps found on this device.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(filtered, key = { it.packageName }) { app ->
+                            val isSelected = app.packageName == selectedPackage
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) scheme.primaryContainer else scheme.surfaceContainerLow,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.45f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelect(app.packageName, app.appName, null) }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        if (app.icon != null) {
+                                            Image(
+                                                bitmap = app.icon.asImageBitmap(),
+                                                contentDescription = app.appName,
+                                                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp))
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(RoundedCornerShape(9.dp))
+                                                    .background(scheme.secondaryContainer),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(Icons.Rounded.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                app.appName,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                app.packageName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = scheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (isSelected) {
+                                            Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = scheme.primary, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                    if (app.deepLinkExamples.isNotEmpty()) {
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            items(app.deepLinkExamples) { exampleUri ->
+                                                Surface(
+                                                    onClick = { onSelect(app.packageName, app.appName, exampleUri) },
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = scheme.surfaceContainerHigh
+                                                ) {
+                                                    Text(
+                                                        exampleUri,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (selectedPackage.isNotBlank()) {
+                TextButton(onClick = { onSelect("", "", null) }) {
+                    Text("Clear app")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        }
+    )
 }
 
 @Composable

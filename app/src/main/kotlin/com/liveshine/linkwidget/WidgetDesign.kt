@@ -33,6 +33,9 @@ data class CustomProperty(
 data class WidgetDesign(
     val id: String = "w_${System.currentTimeMillis()}_${(100..999).random()}",
     val url: String = "",
+    val openMode: String = OPEN_AUTO,
+    val targetPackage: String = "",
+    val targetAppName: String = "",
     val title: String,
     val subtitle: String,
     val buttonLabel: String = "Open",
@@ -65,6 +68,26 @@ data class WidgetDesign(
     val designNotes: String = "",
     val createdByAi: Boolean = false
 ) {
+    fun describeTarget(): String {
+        val cleanUrl = url.trim()
+        val appLabel = targetAppName.ifBlank { targetPackage }.trim()
+        if (cleanUrl.isBlank() && appLabel.isBlank()) return ""
+        if (cleanUrl.isBlank()) return "App · $appLabel"
+        val hostOrScheme = if (isWebUrl(cleanUrl)) {
+            Regex("^https?://([^/?#]+)", RegexOption.IGNORE_CASE)
+                .find(cleanUrl)?.groupValues?.getOrNull(1)
+                ?.removePrefix("www.")?.removePrefix("m.") ?: "Link"
+        } else {
+            cleanUrl.substringBefore(':').lowercase().ifBlank { "app" } + " link"
+        }
+        return when {
+            openMode == OPEN_BROWSER && isWebUrl(cleanUrl) -> "Browser · $hostOrScheme"
+            openMode == OPEN_APP && appLabel.isNotBlank() -> "$appLabel · $hostOrScheme"
+            appLabel.isNotBlank() -> "$appLabel · $hostOrScheme"
+            else -> hostOrScheme
+        }
+    }
+
     fun background(): Int = parseColor(backgroundColor, Color.rgb(28, 37, 33))
     fun foreground(): Int = ensureReadable(background(), parseColor(textColor, Color.rgb(234, 242, 238)), 4.5)
     fun accent(): Int = ensureReadable(background(), parseColor(accentColor, Color.rgb(165, 208, 188)), 3.0)
@@ -166,6 +189,23 @@ data class WidgetDesign(
             "title" -> updated = updated.copy(title = nextVal.take(46).ifBlank { updated.title })
             "subtitle" -> updated = updated.copy(subtitle = nextVal.take(96))
             "eyebrow" -> updated = updated.copy(eyebrow = nextVal.take(28))
+            "url" -> {
+                val normalized = normalizeTargetUri(rawValue)
+                if (normalized.isBlank() || isSafeTargetUri(normalized)) {
+                    updated = updated.copy(url = normalized)
+                    nextVal = normalized
+                }
+            }
+            "openMode" -> {
+                val mode = sanitizeOpenMode(nextVal)
+                updated = updated.copy(openMode = mode)
+                nextVal = mode
+            }
+            "targetPackage" -> {
+                val pkg = sanitizePackageName(nextVal)
+                updated = updated.copy(targetPackage = pkg)
+                nextVal = pkg
+            }
             "buttonLabel" -> updated = updated.copy(buttonLabel = nextVal.take(18).ifBlank { "Open" })
             "metricValue" -> updated = updated.copy(metricValue = nextVal.take(16))
             "metricLabel" -> updated = updated.copy(metricLabel = nextVal.take(42))
@@ -241,6 +281,9 @@ data class WidgetDesign(
         return JSONObject()
             .put("id", id)
             .put("url", url)
+            .put("openMode", sanitizeOpenMode(openMode))
+            .put("targetPackage", sanitizePackageName(targetPackage))
+            .put("targetAppName", targetAppName.take(48))
             .put("title", title.take(46))
             .put("subtitle", subtitle.take(96))
             .put("buttonLabel", buttonLabel.take(18))
@@ -291,8 +334,21 @@ data class WidgetDesign(
         const val LIVE_FX = "fx"
         const val LIVE_QUOTE = "quote"
 
+        const val OPEN_AUTO = "auto"
+        const val OPEN_BROWSER = "browser"
+        const val OPEN_APP = "app"
+
         val VISUAL_STYLES = listOf(STYLE_BENTO, STYLE_GLASS, STYLE_BOLD, STYLE_MINIMAL)
         val LIVE_SOURCES = listOf(LIVE_NONE, LIVE_WEATHER, LIVE_CRYPTO, LIVE_FX, LIVE_QUOTE)
+        val OPEN_MODES = setOf(OPEN_AUTO, OPEN_BROWSER, OPEN_APP)
+
+        private val BLOCKED_SCHEMES = setOf(
+            "javascript", "data", "file", "vbscript", "content",
+            "about", "blob", "filesystem", "jar", "view-source"
+        )
+        private val SCHEME_REGEX = Regex("^([a-zA-Z][a-zA-Z0-9+.-]{0,31}):(.*)$")
+        private val DOMAIN_PREFIX_REGEX = Regex("^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(/.*|\\?.*|#.*)?$")
+        private val PACKAGE_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$")
 
         private val allowedKinds = setOf(
             "text", "image", "metric", "progress", "list",
@@ -300,11 +356,19 @@ data class WidgetDesign(
         )
         private val allowedColorModes = setOf(COLOR_DYNAMIC, COLOR_AI, COLOR_CUSTOM)
 
+        fun sanitizeOpenMode(value: String): String =
+            value.trim().lowercase().takeIf { it in OPEN_MODES } ?: OPEN_AUTO
+
+        fun sanitizePackageName(value: String): String {
+            val trimmed = value.trim()
+            return if (trimmed.length <= 128 && PACKAGE_REGEX.matches(trimmed)) trimmed else ""
+        }
+
         fun fromJson(raw: String): WidgetDesign? {
             return try {
                 val json = JSONObject(raw)
-                val url = json.optString("url").trim()
-                if (url.isNotBlank() && !isWebUrl(url)) return null
+                val url = normalizeTargetUri(json.optString("url"))
+                if (url.isNotBlank() && !isSafeTargetUri(url)) return null
 
                 val parsedItems = buildList {
                     val arr = json.optJSONArray("items") ?: JSONArray()
@@ -329,8 +393,8 @@ data class WidgetDesign(
                     for (i in 0 until minOf(arr.length(), 4)) {
                         val obj = arr.optJSONObject(i) ?: continue
                         val label = obj.optString("label").trim().take(22)
-                        val dest = obj.optString("url").trim()
-                        if (label.isNotBlank() && isWebUrl(dest)) add(WidgetAction(label, dest))
+                        val dest = normalizeTargetUri(obj.optString("url"))
+                        if (label.isNotBlank() && isSafeTargetUri(dest)) add(WidgetAction(label, dest))
                     }
                 }
                 val parsedProps = sanitizeCustomPropsJson(json.optJSONArray("customProps"))
@@ -351,6 +415,9 @@ data class WidgetDesign(
                 WidgetDesign(
                     id = json.optString("id").ifBlank { "w_${System.currentTimeMillis()}_${(100..999).random()}" },
                     url = url,
+                    openMode = sanitizeOpenMode(json.optString("openMode", OPEN_AUTO)),
+                    targetPackage = sanitizePackageName(json.optString("targetPackage")),
+                    targetAppName = json.optString("targetAppName").trim().take(48),
                     title = json.optString("title", "Your widget").ifBlank { "Your widget" }.take(46),
                     subtitle = json.optString("subtitle").take(96),
                     buttonLabel = json.optString("buttonLabel", "Open").ifBlank { "Open" }.take(18),
@@ -426,11 +493,31 @@ data class WidgetDesign(
             return out
         }
 
-        fun isWebUrl(value: String): Boolean = try {
-            val uri = Uri.parse(value)
-            (uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrBlank()
-        } catch (_: Exception) {
-            false
+        fun normalizeTargetUri(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) return ""
+            if (SCHEME_REGEX.matches(trimmed)) return trimmed
+            return if (DOMAIN_PREFIX_REGEX.matches(trimmed)) "https://$trimmed" else trimmed
+        }
+
+        fun isWebUrl(value: String): Boolean {
+            val trimmed = value.trim()
+            if (trimmed.isBlank()) return false
+            val match = Regex("^https?://([^/?#\\s]+)(.*)$", RegexOption.IGNORE_CASE).matchEntire(trimmed)
+                ?: return false
+            return match.groupValues[1].isNotBlank()
+        }
+
+        fun isSafeTargetUri(value: String): Boolean {
+            val trimmed = value.trim()
+            if (trimmed.isBlank() || trimmed.length > 2048 || trimmed.any { it.isWhitespace() }) return false
+            if (isWebUrl(trimmed)) return true
+            val match = SCHEME_REGEX.matchEntire(trimmed) ?: return false
+            val scheme = match.groupValues[1].lowercase()
+            val remainder = match.groupValues[2]
+            if (scheme in BLOCKED_SCHEMES) return false
+            if (scheme == "http" || scheme == "https") return isWebUrl(trimmed)
+            return remainder.isNotBlank() && remainder != "//"
         }
 
         fun contrastRatio(c1: Int, c2: Int): Double {

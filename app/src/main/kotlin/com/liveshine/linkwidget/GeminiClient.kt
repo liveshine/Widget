@@ -121,9 +121,13 @@ object GeminiClient {
         imageUri: String,
         sizePreset: String,
         templateHint: String = "auto",
+        visualStyleHint: String = "auto",
         colorMode: String = WidgetDesign.COLOR_DYNAMIC,
         isDarkTheme: Boolean = true,
         effort: String = DEFAULT_EFFORT,
+        openModeHint: String = WidgetDesign.OPEN_AUTO,
+        targetPackageHint: String = "",
+        targetAppNameHint: String = "",
         onStatus: (String) -> Unit = {}
     ): GenerateOutcome = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
@@ -136,12 +140,19 @@ object GeminiClient {
         val requestedKind = templateHint.lowercase().takeIf {
             it == "auto" || it in SUPPORTED_KINDS
         } ?: "auto"
+        val requestedStyle = visualStyleHint.lowercase().takeIf {
+            it == "auto" || it in WidgetDesign.VISUAL_STYLES
+        } ?: "auto"
+        val normalizedOpenMode = WidgetDesign.sanitizeOpenMode(openModeHint)
+        val normalizedTargetPkg = WidgetDesign.sanitizePackageName(targetPackageHint)
+        val cleanTargetAppName = targetAppNameHint.trim().take(48)
 
         val schema = JSONObject()
             .put("type", "OBJECT")
             .put("properties", JSONObject()
                 .put("kind", JSONObject().put("type", "STRING"))
                 .put("visualStyle", JSONObject().put("type", "STRING"))
+                .put("openMode", JSONObject().put("type", "STRING"))
                 .put("eyebrow", JSONObject().put("type", "STRING"))
                 .put("title", JSONObject().put("type", "STRING"))
                 .put("subtitle", JSONObject().put("type", "STRING"))
@@ -177,7 +188,7 @@ object GeminiClient {
                 .put("designNotes", JSONObject().put("type", "STRING"))
             )
             .put("required", JSONArray(listOf(
-                "kind", "visualStyle", "eyebrow", "title", "subtitle", "metricValue", "metricLabel",
+                "kind", "visualStyle", "openMode", "eyebrow", "title", "subtitle", "metricValue", "metricLabel",
                 "progressPercent", "currentValue", "targetValue", "stepSize", "liveSource",
                 "items", "actions", "buttonLabel",
                 "backgroundColor", "textColor", "accentColor", "imageUrl", "customProps", "designNotes"
@@ -186,18 +197,19 @@ object GeminiClient {
         val systemInstruction = """
             You are a senior Android Material 3 and Jetpack Glance widget designer.
             Craft modern, layered Bento, interactive home-screen widgets for Android 15 / Material You.
-            Return ONLY one valid JSON object with keys: kind, visualStyle, eyebrow, title, subtitle, metricValue, metricLabel, progressPercent, currentValue, targetValue, stepSize, liveSource, items, actions, buttonLabel, backgroundColor, textColor, accentColor, imageUrl, customProps, designNotes.
+            Return ONLY one valid JSON object with keys: kind, visualStyle, openMode, eyebrow, title, subtitle, metricValue, metricLabel, progressPercent, currentValue, targetValue, stepSize, liveSource, items, actions, buttonLabel, backgroundColor, textColor, accentColor, imageUrl, customProps, designNotes.
             Rules:
-            - Prefer the 6 interactive templates: progress, list, metric, clock, calendar, actions. Only use text/image/media if explicitly asked.
+            - Prefer interactive templates (progress, list, metric, clock, calendar, actions) or use actions/text/image/media when designing link or app shortcut cards.
             - visualStyle must be one of: bento, glass, bold, minimal.
+            - openMode must be one of: auto, browser, app. Set "browser" when the user asks to open a web link (like YouTube playlists or articles) in their default web browser instead of a native app; set "app" when opening a native installed phone app or deep link; else "auto".
             - liveSource must be one of: none, weather, crypto, fx, quote (set weather/crypto/fx/quote only if user wants live auto-updating data).
             - For progress/habit widgets, provide realistic targetValue (e.g. 8 glasses, 100%, 30 mins), currentValue, stepSize (e.g. 1 or 10), and matching progressPercent so the home-screen -/+ buttons work immediately!
             - For list widgets, supply 3-4 concise checkable tasks in items so users can tick/untick them right on the home screen.
-            - ALWAYS include 4 to 8 customProps entries so the user can customize this widget later in Library without calling AI again. Each item has: key (short camelCase), label (friendly label), type (text, number, toggle, choice, or color), value (string; "true"/"false" for toggle, #RRGGBB for color), options (2-5 strings for choice, else []), and field (one of: title, subtitle, eyebrow, buttonLabel, metricValue, metricLabel, backgroundColor, textColor, accentColor, visualStyle, cornerStyle, sizePreset, liveCity, currentValue, targetValue, stepSize, showEyebrow, showSubtitle, density, or ""). Include showEyebrow toggle, showSubtitle toggle, density choice ["cozy","compact"], accentColor color, plus widget-specific controls.
+            - ALWAYS include 4 to 8 customProps entries so the user can customize this widget later in Library without calling AI again. Each item has: key (short camelCase), label (friendly label), type (text, number, toggle, choice, or color), value (string; "true"/"false" for toggle, #RRGGBB for color), options (2-5 strings for choice, else []), and field (one of: title, subtitle, eyebrow, url, openMode, targetPackage, buttonLabel, metricValue, metricLabel, backgroundColor, textColor, accentColor, visualStyle, cornerStyle, sizePreset, liveCity, currentValue, targetValue, stepSize, showEyebrow, showSubtitle, density, or ""). Include showEyebrow toggle, showSubtitle toggle, density choice ["cozy","compact"], accentColor color, plus widget-specific controls.
             - Modular editable design: keep eyebrow, title, subtitle, buttonLabel short and independent for zero-AI tweaking later.
             - Natural Sentence case or Title Case; avoid shouting ALL CAPS.
             - For clock widgets, omit time numbers because Android TextClock renders live time.
-            - Action URLs must match Source URL or URLs written inside the user prompt verbatim.
+            - Action URLs must match Source URL, deep links, or URLs written inside the user prompt verbatim.
             - Guarantee WCAG AA contrast: textColor >= 4.5:1 and accentColor >= 3.0:1 vs backgroundColor.
             - designNotes: one short tip naming which fields or interactive controls the user can customize.
         """.trimIndent()
@@ -205,15 +217,18 @@ object GeminiClient {
         val prompt = """
             Design an interactive Bento Material 3 Android home-screen widget.
             Template hint: $requestedKind
+            Visual style hint: $requestedStyle
             Target size: $sizePreset
             Color mode: $colorMode (system theme: ${if (isDarkTheme) "dark" else "light"})
-            Source URL: ${metadata.url.ifBlank { "(standalone)" }}
+            Source URL or deep link: ${metadata.url.ifBlank { "(standalone)" }}
+            Open mode hint: $normalizedOpenMode
+            Target installed app: ${cleanTargetAppName.ifBlank { normalizedTargetPkg.ifBlank { "(auto)" } }}
             Page title: ${metadata.title}
             Page description: ${metadata.description}
             Preview image: ${metadata.imageUrl}
             Local image attached: ${if (imageUri.isBlank()) "no" else "yes"}
             User request: ${instruction.take(700)}
-            Make it crisp, interactive (ring +/- counters, checkable list rows, live feed refresh, or shortcut grid), and easy to customize later.
+            Make it crisp, match the desired style & look, and remain easy to customize later.
         """.trimIndent()
 
         var useSchema = true
@@ -296,7 +311,19 @@ object GeminiClient {
                     }
                     throw IllegalStateException(friendlyHttpError(code, detail))
                 }
-                val design = parseResponse(body, metadata, imageUri, sizePreset, requestedKind, colorMode, instruction)
+                val design = parseResponse(
+                    raw = body,
+                    metadata = metadata,
+                    imageUri = imageUri,
+                    sizePreset = sizePreset,
+                    requestedKind = requestedKind,
+                    requestedStyle = requestedStyle,
+                    colorMode = colorMode,
+                    instruction = instruction,
+                    openModeHint = normalizedOpenMode,
+                    targetPackageHint = normalizedTargetPkg,
+                    targetAppNameHint = cleanTargetAppName
+                )
                 return@withContext GenerateOutcome(design = design, usedModel = modelId)
             } catch (e: SocketTimeoutException) {
                 lastError = e
@@ -397,8 +424,12 @@ object GeminiClient {
         imageUri: String,
         sizePreset: String,
         requestedKind: String,
+        requestedStyle: String,
         colorMode: String,
-        instruction: String
+        instruction: String,
+        openModeHint: String,
+        targetPackageHint: String,
+        targetAppNameHint: String
     ): WidgetDesign {
         val parts = JSONObject(raw).optJSONArray("candidates")?.optJSONObject(0)
             ?.optJSONObject("content")?.optJSONArray("parts") ?: JSONArray()
@@ -414,10 +445,12 @@ object GeminiClient {
         }
         val json = JSONObject(text.substring(start, end + 1))
 
+        val cleanUrl = WidgetDesign.normalizeTargetUri(metadata.url)
         val allowedUrls = LinkedHashSet<String>().apply {
-            if (metadata.url.isNotBlank()) add(metadata.url)
-            Regex("""https?://[^\s<>"')]+""").findAll(instruction).forEach {
-                add(it.value.trimEnd('.', ',', ';', ')', ']'))
+            if (cleanUrl.isNotBlank() && WidgetDesign.isSafeTargetUri(cleanUrl)) add(cleanUrl)
+            Regex("""(?:https?://|[a-zA-Z][a-zA-Z0-9+.-]{1,24}:)[^\s<>"')]+""").findAll(instruction).forEach {
+                val candidate = it.value.trimEnd('.', ',', ';', ')', ']')
+                if (WidgetDesign.isSafeTargetUri(candidate)) add(candidate)
             }
         }
         val items = buildList {
@@ -428,10 +461,10 @@ object GeminiClient {
         }
         val actions = buildList {
             val arr = json.optJSONArray("actions") ?: JSONArray()
-            for (i in 0 until minOf(arr.length(), 3)) {
+            for (i in 0 until minOf(arr.length(), 4)) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val label = obj.optString("label").trim().take(22)
-                val dest = obj.optString("url").trim()
+                val dest = WidgetDesign.normalizeTargetUri(obj.optString("url"))
                 if (label.isNotBlank() && dest in allowedUrls) add(WidgetAction(label, dest))
             }
         }
@@ -440,6 +473,13 @@ object GeminiClient {
         val kind = if (requestedKind == "auto") kindRaw.takeIf { it in SUPPORTED_KINDS } ?: "text" else requestedKind
 
         val rawStyle = json.optString("visualStyle", WidgetDesign.STYLE_BENTO).lowercase()
+        val resolvedStyle = if (requestedStyle in WidgetDesign.VISUAL_STYLES) {
+            requestedStyle
+        } else {
+            rawStyle.takeIf { it in WidgetDesign.VISUAL_STYLES } ?: WidgetDesign.STYLE_BENTO
+        }
+        val rawOpenMode = WidgetDesign.sanitizeOpenMode(json.optString("openMode", WidgetDesign.OPEN_AUTO))
+        val resolvedOpenMode = if (openModeHint != WidgetDesign.OPEN_AUTO) openModeHint else rawOpenMode
         val rawLive = json.optString("liveSource", WidgetDesign.LIVE_NONE).lowercase()
         val pct = json.optInt("progressPercent", 0).coerceIn(0, 100)
         val target = json.optInt("targetValue", 100).coerceIn(1, 100000)
@@ -451,7 +491,10 @@ object GeminiClient {
         val step = json.optInt("stepSize", if (target <= 20) 1 else 10).coerceIn(1, 1000)
 
         return WidgetDesign(
-            url = metadata.url,
+            url = if (WidgetDesign.isSafeTargetUri(cleanUrl)) cleanUrl else "",
+            openMode = resolvedOpenMode,
+            targetPackage = targetPackageHint,
+            targetAppName = targetAppNameHint,
             title = json.optString("title", metadata.title).ifBlank { metadata.title }.take(46),
             subtitle = json.optString("subtitle", metadata.description).take(96),
             buttonLabel = json.optString("buttonLabel", "Open").ifBlank { "Open" }.take(18),
@@ -461,7 +504,7 @@ object GeminiClient {
             textColor = validHex(json.optString("textColor"), "#EAF2EE"),
             accentColor = validHex(json.optString("accentColor"), "#A5D0BC"),
             colorMode = colorMode,
-            visualStyle = if (rawStyle in WidgetDesign.VISUAL_STYLES) rawStyle else WidgetDesign.STYLE_BENTO,
+            visualStyle = resolvedStyle,
             sizePreset = sizePreset,
             kind = kind,
             eyebrow = json.optString("eyebrow").take(28),

@@ -198,16 +198,18 @@ private fun MaterialWidgetCard(context: Context, design: WidgetDesign, bitmap: B
         cornerRadiusPx = 62f
     )
 
-    val openIntent = if (design.url.isBlank()) {
-        Intent(context, MainActivity::class.java)
-    } else {
-        Intent(Intent.ACTION_VIEW, Uri.parse(design.url))
-    }
+    val openIntent = LinkLauncher.buildLaunchIntent(
+        context = context,
+        rawUrl = design.url,
+        openMode = design.openMode,
+        targetPackage = design.targetPackage
+    )
 
     val showEyebrow = design.customPropBool("showEyebrow", true)
     val showSubtitle = design.customPropBool("showSubtitle", true)
     val tightDensity = design.customPropValue("density", "cozy").lowercase() == "compact"
     val renderDesign = if (showSubtitle) design else design.copy(subtitle = "")
+    val targetChip = design.describeTarget()
 
     Box(
         modifier = GlanceModifier
@@ -223,7 +225,7 @@ private fun MaterialWidgetCard(context: Context, design: WidgetDesign, bitmap: B
                 .padding(if (compact || tightDensity) 10.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (!compact && ((showEyebrow && design.eyebrow.isNotBlank()) || design.liveSource != WidgetDesign.LIVE_NONE || (design.kind == "list" && design.items.isNotEmpty()))) {
+            if (!compact && ((showEyebrow && design.eyebrow.isNotBlank()) || targetChip.isNotBlank() || design.liveSource != WidgetDesign.LIVE_NONE || (design.kind == "list" && design.items.isNotEmpty()))) {
                 Row(
                     modifier = GlanceModifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -237,6 +239,19 @@ private fun MaterialWidgetCard(context: Context, design: WidgetDesign, bitmap: B
                         ) {
                             Text(
                                 design.eyebrow,
+                                style = TextStyle(color = palette.accent, fontSize = 10.sp, fontWeight = FontWeight.Medium),
+                                maxLines = 1
+                            )
+                        }
+                    } else if (targetChip.isNotBlank()) {
+                        Box(
+                            modifier = GlanceModifier
+                                .cornerRadius(99.dp)
+                                .background(palette.tileBg)
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                targetChip,
                                 style = TextStyle(color = palette.accent, fontSize = 10.sp, fontWeight = FontWeight.Medium),
                                 maxLines = 1
                             )
@@ -263,6 +278,12 @@ private fun MaterialWidgetCard(context: Context, design: WidgetDesign, bitmap: B
                                 maxLines = 1
                             )
                         }
+                    } else if (showEyebrow && design.eyebrow.isNotBlank() && targetChip.isNotBlank() && !square) {
+                        Text(
+                            targetChip,
+                            style = TextStyle(color = palette.onSurfaceMuted, fontSize = 10.sp, fontWeight = FontWeight.Medium),
+                            maxLines = 1
+                        )
                     }
                 }
                 Spacer(GlanceModifier.height(if (tightDensity) 4.dp else 6.dp))
@@ -274,7 +295,7 @@ private fun MaterialWidgetCard(context: Context, design: WidgetDesign, bitmap: B
                 "clock" -> ClockBentoTemplate(context, renderDesign, palette, compact, square, tall)
                 "calendar" -> CalendarBentoTemplate(renderDesign, palette, compact, square, tall)
                 "list" -> ChecklistBentoTemplate(renderDesign, palette, compact, square, tall)
-                "actions" -> ShortcutsBentoTemplate(renderDesign, palette, openIntent, wide, square, tall)
+                "actions" -> ShortcutsBentoTemplate(context, renderDesign, palette, openIntent, wide, square, tall)
                 "media" -> MediaTemplate(renderDesign, bitmap, palette, compact, square, tall)
                 "image" -> ImageTemplate(renderDesign, bitmap, palette, compact, square, tall)
                 else -> TextTemplate(renderDesign, palette, compact, square, tall)
@@ -787,6 +808,7 @@ private fun CalendarBentoTemplate(
 
 @Composable
 private fun ShortcutsBentoTemplate(
+    context: Context,
     d: WidgetDesign,
     p: ResolvedPalette,
     fallbackIntent: Intent,
@@ -808,7 +830,12 @@ private fun ShortcutsBentoTemplate(
             rowItems.forEachIndexed { cIdx, action ->
                 if (cIdx > 0) Spacer(GlanceModifier.width(6.dp))
                 val intent = if (action.url.isNotBlank()) {
-                    Intent(Intent.ACTION_VIEW, Uri.parse(action.url))
+                    LinkLauncher.buildLaunchIntent(
+                        context = context,
+                        rawUrl = action.url,
+                        openMode = d.openMode,
+                        targetPackage = d.targetPackage
+                    )
                 } else {
                     fallbackIntent
                 }

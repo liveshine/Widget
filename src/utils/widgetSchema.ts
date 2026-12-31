@@ -28,6 +28,8 @@ export type VisualStyle = 'bento' | 'glass' | 'bold' | 'minimal';
 
 export type LiveSource = 'none' | 'weather' | 'crypto' | 'fx' | 'quote';
 
+export type OpenMode = 'auto' | 'browser' | 'app';
+
 export type CustomPropType = 'text' | 'number' | 'toggle' | 'choice' | 'color';
 
 export interface CustomProperty {
@@ -47,6 +49,9 @@ export interface WidgetAction {
 export interface WidgetDesign {
   id: string;
   url: string;
+  openMode?: OpenMode;
+  targetPackage?: string;
+  targetAppName?: string;
   title: string;
   subtitle: string;
   buttonLabel: string;
@@ -113,6 +118,93 @@ export const LIVE_SOURCES: { id: LiveSource; label: string }[] = [
   { id: 'quote', label: 'Quote' },
 ];
 
+export const OPEN_MODES: { id: OpenMode; label: string; hint: string }[] = [
+  { id: 'auto', label: 'Auto', hint: 'Android decides based on the link' },
+  { id: 'browser', label: 'Default browser', hint: 'Forces web links to open in your browser' },
+  { id: 'app', label: 'Installed app', hint: 'Opens in a specific installed phone app' },
+];
+
+export interface InstalledAppPreset {
+  packageName: string;
+  appName: string;
+  category: string;
+  exampleDeepLink: string;
+  deepLinkHint: string;
+}
+
+export const SIMULATED_INSTALLED_APPS: InstalledAppPreset[] = [
+  {
+    packageName: 'com.google.android.youtube',
+    appName: 'YouTube',
+    category: 'Media',
+    exampleDeepLink: 'https://m.youtube.com/playlist?list=PL5gsV-G4Fh3TJ5KagqmpRfrocLKYMrpfu',
+    deepLinkHint: 'Paste playlist, channel, or video link',
+  },
+  {
+    packageName: 'com.spotify.music',
+    appName: 'Spotify',
+    category: 'Music',
+    exampleDeepLink: 'spotify:collection:tracks',
+    deepLinkHint: 'e.g. spotify:playlist:ID or spotify:collection:tracks',
+  },
+  {
+    packageName: 'com.whatsapp',
+    appName: 'WhatsApp',
+    category: 'Messaging',
+    exampleDeepLink: 'https://wa.me/15551234567',
+    deepLinkHint: 'e.g. https://wa.me/<number> or whatsapp://send?phone=...',
+  },
+  {
+    packageName: 'org.telegram.messenger',
+    appName: 'Telegram',
+    category: 'Messaging',
+    exampleDeepLink: 'tg://resolve?domain=telegram',
+    deepLinkHint: 'e.g. tg://resolve?domain=<username>',
+  },
+  {
+    packageName: 'com.google.android.apps.maps',
+    appName: 'Google Maps',
+    category: 'Navigation',
+    exampleDeepLink: 'geo:0,0?q=Coffee+near+me',
+    deepLinkHint: 'e.g. geo:0,0?q=<place> or google.navigation:q=<dest>',
+  },
+  {
+    packageName: 'md.obsidian',
+    appName: 'Obsidian',
+    category: 'Notes',
+    exampleDeepLink: 'obsidian://open?vault=Notes',
+    deepLinkHint: 'e.g. obsidian://open?vault=<Name>&file=<Note>',
+  },
+  {
+    packageName: 'notion.id',
+    appName: 'Notion',
+    category: 'Workspace',
+    exampleDeepLink: 'https://www.notion.so',
+    deepLinkHint: 'Paste a Notion page URL to open inside Notion',
+  },
+  {
+    packageName: 'com.android.chrome',
+    appName: 'Chrome',
+    category: 'Browser',
+    exampleDeepLink: 'https://m.youtube.com/playlist?list=PL5gsV-G4Fh3TJ5KagqmpRfrocLKYMrpfu',
+    deepLinkHint: 'Opens any web URL directly in Chrome',
+  },
+  {
+    packageName: 'com.instagram.android',
+    appName: 'Instagram',
+    category: 'Social',
+    exampleDeepLink: 'instagram://direct-inbox',
+    deepLinkHint: 'e.g. instagram://direct-inbox or instagram://user?username=...',
+  },
+  {
+    packageName: 'com.discord',
+    appName: 'Discord',
+    category: 'Community',
+    exampleDeepLink: 'https://discord.com/channels/@me',
+    deepLinkHint: 'Paste a channel/server URL or discord:// link',
+  },
+];
+
 export interface TemplateMeta {
   id: TemplateHint;
   label: string;
@@ -170,6 +262,27 @@ export const TEMPLATE_CATALOG: TemplateMeta[] = [
     defaultSize: '4x2',
     samplePrompt: 'Workspace Bento 2x2 shortcut grid: Docs (https://docs.google.com), Calendar (https://calendar.google.com), Mail (https://mail.google.com), Drive (https://drive.google.com).',
     summary: '2x2 Bento quick-launch grid.',
+  },
+  {
+    id: 'media',
+    label: 'Media',
+    defaultSize: '4x2',
+    samplePrompt: 'Sleek playlist launch widget with cover art and calm glass card styling.',
+    summary: 'Artwork tile with title, subtitle & tap target.',
+  },
+  {
+    id: 'image',
+    label: 'Image',
+    defaultSize: '4x2',
+    samplePrompt: 'Photo showcase card with title and clean link launcher.',
+    summary: 'Full-width image hero with caption.',
+  },
+  {
+    id: 'text',
+    label: 'Link card',
+    defaultSize: '4x2',
+    samplePrompt: 'Clean stylized link launcher card with bold title, subtitle, and pill button.',
+    summary: 'Typography card with prominent Open pill.',
   },
 ];
 
@@ -375,6 +488,56 @@ const VALID_PROP_TYPES = new Set<CustomPropType>(['text', 'number', 'toggle', 'c
 const VALID_VISUAL_STYLES = new Set<VisualStyle>(['bento', 'glass', 'bold', 'minimal']);
 const VALID_CORNER_STYLES = new Set<CornerStyle>(['system', 'rounded', 'compact']);
 const VALID_SIZES = new Set<WidgetSize>(['2x1', '2x2', '4x2', '4x3']);
+const VALID_OPEN_MODES = new Set<OpenMode>(['auto', 'browser', 'app']);
+const BLOCKED_URI_SCHEMES = new Set([
+  'javascript',
+  'data',
+  'file',
+  'vbscript',
+  'content',
+  'about',
+  'blob',
+  'filesystem',
+  'jar',
+  'view-source',
+]);
+
+export function sanitizeTargetPackage(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const clean = raw.trim().slice(0, 120);
+  if (!clean) return '';
+  return /^[a-zA-Z0-9._]{2,120}$/.test(clean) && clean.includes('.') ? clean : '';
+}
+
+export function sanitizeOpenMode(raw: unknown): OpenMode {
+  if (typeof raw !== 'string') return 'auto';
+  const lower = raw.trim().toLowerCase() as OpenMode;
+  return VALID_OPEN_MODES.has(lower) ? lower : 'auto';
+}
+
+export function describeLinkTarget(design: Pick<WidgetDesign, 'url' | 'openMode' | 'targetPackage' | 'targetAppName'>): string {
+  const mode = sanitizeOpenMode(design.openMode);
+  const pkg = sanitizeTargetPackage(design.targetPackage);
+  const appLabel = (design.targetAppName || '').trim() || pkg;
+  if (mode === 'browser') {
+    return design.url ? 'Default browser' : 'Default browser';
+  }
+  if (mode === 'app' || pkg) {
+    return appLabel ? `App: ${appLabel}` : 'Installed app';
+  }
+  if (design.url) {
+    if (isSafeWebUrl(design.url)) {
+      try {
+        return new URL(design.url).hostname.replace(/^www\./, '');
+      } catch {
+        return design.url;
+      }
+    }
+    const colon = design.url.indexOf(':');
+    return colon > 0 ? `${design.url.slice(0, colon)} app` : design.url;
+  }
+  return '';
+}
 
 export function sanitizeCustomProps(raw: unknown): CustomProperty[] {
   if (!Array.isArray(raw)) return [];
@@ -514,6 +677,21 @@ export function applyCustomProperty(
     case 'buttonLabel':
       patch.buttonLabel = nextVal.slice(0, 18) || 'Open';
       break;
+    case 'url': {
+      const normalized = normalizeTargetUri(nextVal);
+      if (!normalized || isSafeTargetUri(normalized)) {
+        patch.url = normalized;
+      }
+      break;
+    }
+    case 'openMode': {
+      patch.openMode = sanitizeOpenMode(nextVal);
+      break;
+    }
+    case 'targetPackage': {
+      patch.targetPackage = sanitizeTargetPackage(nextVal);
+      break;
+    }
     case 'metricValue':
       patch.metricValue = nextVal.slice(0, 16);
       break;
@@ -593,20 +771,45 @@ export function isSafeWebUrl(raw: string): boolean {
   }
 }
 
-export function normalizeUrl(raw: string): string {
+export function isSafeTargetUri(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || /[\s\u0000-\u001f]/.test(trimmed)) return false;
+  if (isSafeWebUrl(trimmed)) return true;
+  const schemeMatch = trimmed.match(/^([a-zA-Z][a-zA-Z0-9+.-]{1,24}):(.*)$/);
+  if (!schemeMatch) return false;
+  const scheme = schemeMatch[1].toLowerCase();
+  const rest = schemeMatch[2];
+  if (BLOCKED_URI_SCHEMES.has(scheme)) return false;
+  if (scheme === 'http' || scheme === 'https') return false;
+  return rest.replace(/^\/+/, '').length > 0;
+}
+
+export function normalizeTargetUri(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  const schemeMatch = trimmed.match(/^([a-zA-Z][a-zA-Z0-9+.-]{1,24}):/);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase();
+    if (BLOCKED_URI_SCHEMES.has(scheme)) return '';
+    if (scheme === 'http' || scheme === 'https') {
+      return `${scheme}${trimmed.slice(schemeMatch[1].length)}`;
+    }
+    return trimmed;
+  }
   return `https://${trimmed}`;
+}
+
+export function normalizeUrl(raw: string): string {
+  return normalizeTargetUri(raw);
 }
 
 export function extractAllowedUrls(sourceUrl: string, instruction: string): Set<string> {
   const allowed = new Set<string>();
-  if (isSafeWebUrl(sourceUrl)) allowed.add(sourceUrl.trim());
-  const matches = instruction.match(/https?:\/\/[^\s<>"')]+/gi) ?? [];
+  if (isSafeTargetUri(sourceUrl)) allowed.add(sourceUrl.trim());
+  const matches = instruction.match(/[a-zA-Z][a-zA-Z0-9+.-]{1,20}:(?:\/\/)?[^\s<>"')]+/gi) ?? [];
   for (const m of matches) {
     const cleaned = m.replace(/[.,;)\]]+$/, '');
-    if (isSafeWebUrl(cleaned)) allowed.add(cleaned);
+    if (isSafeTargetUri(cleaned)) allowed.add(cleaned);
   }
   return allowed;
 }
@@ -619,13 +822,18 @@ export function sanitizeWidgetDesign(
     fallbackImageUrl?: string;
     requestedKind?: TemplateHint;
     sizePreset?: WidgetSize;
+    visualStyle?: VisualStyle;
+    openMode?: OpenMode;
+    targetPackage?: string;
+    targetAppName?: string;
     colorMode?: ColorMode;
     id?: string;
     createdByAi?: boolean;
   } = {}
 ): WidgetDesign {
-  const sourceUrl = (options.sourceUrl ?? raw.url ?? '').trim();
-  const safeUrl = isSafeWebUrl(sourceUrl) ? sourceUrl : '';
+  const rawSourceUrl = (options.sourceUrl ?? raw.url ?? '').trim();
+  const normalizedSource = rawSourceUrl ? normalizeTargetUri(rawSourceUrl) : '';
+  const safeUrl = isSafeTargetUri(normalizedSource) ? normalizedSource : '';
   const allowedUrls = extractAllowedUrls(safeUrl, options.instruction ?? '');
 
   const requested = options.requestedKind ?? 'auto';
@@ -651,9 +859,16 @@ export function sanitizeWidgetDesign(
     ? (raw.cornerStyle as CornerStyle)
     : 'rounded';
 
-  const visualStyle: VisualStyle = ['bento', 'glass', 'bold', 'minimal'].includes(raw.visualStyle ?? '')
-    ? (raw.visualStyle as VisualStyle)
+  const rawVisualStyle = options.visualStyle ?? raw.visualStyle;
+  const visualStyle: VisualStyle = ['bento', 'glass', 'bold', 'minimal'].includes(rawVisualStyle ?? '')
+    ? (rawVisualStyle as VisualStyle)
     : 'bento';
+
+  const targetPackage = sanitizeTargetPackage(options.targetPackage ?? raw.targetPackage ?? '');
+  const targetAppName = (options.targetAppName ?? raw.targetAppName ?? '').trim().slice(0, 48);
+  const resolvedOpenMode = sanitizeOpenMode(
+    options.openMode ?? raw.openMode ?? (targetPackage ? 'app' : 'auto')
+  );
 
   const liveSource: LiveSource = ['none', 'weather', 'crypto', 'fx', 'quote'].includes(raw.liveSource ?? '')
     ? (raw.liveSource as LiveSource)
@@ -695,8 +910,8 @@ export function sanitizeWidgetDesign(
         .map((a) => {
           if (!a || typeof a !== 'object') return null;
           const label = typeof a.label === 'string' ? a.label.trim().slice(0, 22) : '';
-          const url = typeof a.url === 'string' ? a.url.trim() : '';
-          if (!label || !isSafeWebUrl(url)) return null;
+          const url = typeof a.url === 'string' ? normalizeTargetUri(a.url) : '';
+          if (!label || !isSafeTargetUri(url)) return null;
           if (allowedUrls.size > 0 && !allowedUrls.has(url)) return null;
           return { label, url };
         })
@@ -734,6 +949,9 @@ export function sanitizeWidgetDesign(
   return {
     id: options.id ?? raw.id ?? `w-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     url: safeUrl,
+    openMode: resolvedOpenMode,
+    targetPackage,
+    targetAppName,
     title: (raw.title ?? 'Your widget').trim().slice(0, 46) || 'Your widget',
     subtitle: (raw.subtitle ?? '').trim().slice(0, 96),
     buttonLabel: (raw.buttonLabel ?? 'Open').trim().slice(0, 18) || 'Open',

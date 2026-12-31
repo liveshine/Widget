@@ -2,10 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyCustomProperty,
+  describeLinkTarget,
   effectiveCustomProps,
   getCustomPropBool,
   getCustomPropValue,
+  isSafeTargetUri,
+  normalizeTargetUri,
   sanitizeCustomProps,
+  sanitizeOpenMode,
+  sanitizeTargetPackage,
   sanitizeWidgetDesign,
   toggleChecklistItem,
   adjustProgress,
@@ -123,4 +128,61 @@ test('customProps sanitize, provide starter fallbacks, and apply live bindings o
   assert.equal(updatedAccent.accentColor, '#22AA88');
   assert.equal(updatedAccent.colorMode, 'custom');
   assert.equal(getCustomPropValue(updatedAccent, 'mood', 'calm'), 'calm');
+});
+
+test('browser pinning and installed-app deep link validation & sanitization', () => {
+  const ytPlaylist = 'https://m.youtube.com/playlist?list=PL5gsV-G4Fh3TJ5KagqmpRfrocLKYMrpfu';
+  assert.equal(isSafeTargetUri(ytPlaylist), true);
+  assert.equal(isSafeTargetUri('spotify:collection:tracks'), true);
+  assert.equal(isSafeTargetUri('obsidian://open?vault=Notes'), true);
+  assert.equal(isSafeTargetUri('intent://scan/#Intent;scheme=zxing;package=com.example;end'), true);
+  assert.equal(isSafeTargetUri('javascript:alert(1)'), false);
+  assert.equal(isSafeTargetUri('file:///etc/passwd'), false);
+  assert.equal(isSafeTargetUri('data:text/html,<script>'), false);
+
+  assert.equal(normalizeTargetUri('m.youtube.com/playlist?list=ABC'), 'https://m.youtube.com/playlist?list=ABC');
+  assert.equal(normalizeTargetUri('spotify:collection:tracks'), 'spotify:collection:tracks');
+  assert.equal(normalizeTargetUri('javascript:alert(1)'), '');
+
+  assert.equal(sanitizeTargetPackage('com.spotify.music'), 'com.spotify.music');
+  assert.equal(sanitizeTargetPackage('invalid package!'), '');
+  assert.equal(sanitizeOpenMode('BROWSER'), 'browser');
+  assert.equal(sanitizeOpenMode('other'), 'auto');
+
+  const browserPinned = sanitizeWidgetDesign(
+    {
+      title: 'Chill Mix',
+      subtitle: 'YouTube Playlist',
+      kind: 'media',
+      visualStyle: 'glass',
+      url: ytPlaylist,
+      openMode: 'browser',
+      actions: [
+        { label: 'Play', url: ytPlaylist },
+        { label: 'Spotify', url: 'spotify:collection:tracks' },
+        { label: 'Bad', url: 'javascript:alert(1)' },
+      ],
+    },
+    {
+      sourceUrl: ytPlaylist,
+      instruction: 'Open playlist in browser and also spotify:collection:tracks',
+      openMode: 'browser',
+    }
+  );
+  assert.equal(browserPinned.openMode, 'browser');
+  assert.equal(browserPinned.url, ytPlaylist);
+  assert.equal(browserPinned.actions.length, 2);
+  assert.equal(describeLinkTarget(browserPinned), 'Default browser');
+
+  const appDeepLink = sanitizeWidgetDesign({
+    title: 'Liked Songs',
+    kind: 'actions',
+    url: 'spotify:collection:tracks',
+    openMode: 'app',
+    targetPackage: 'com.spotify.music',
+    targetAppName: 'Spotify',
+  });
+  assert.equal(appDeepLink.openMode, 'app');
+  assert.equal(appDeepLink.targetPackage, 'com.spotify.music');
+  assert.equal(describeLinkTarget(appDeepLink), 'App: Spotify');
 });

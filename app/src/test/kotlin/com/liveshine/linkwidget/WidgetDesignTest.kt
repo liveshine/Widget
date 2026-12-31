@@ -150,4 +150,43 @@ class WidgetDesignTest {
         assertEquals("#92C5FD", updated.accentColor)
         assertEquals(WidgetDesign.COLOR_CUSTOM, updated.colorMode)
     }
+
+    @Test
+    fun browserPinningAndDeepLinksRoundTripAndValidateSafely() {
+        val ytPlaylist = "https://m.youtube.com/playlist?list=PL5gsV-G4Fh3TJ5KagqmpRfrocLKYMrpfu"
+        assertTrue(WidgetDesign.isSafeTargetUri(ytPlaylist))
+        assertTrue(WidgetDesign.isSafeTargetUri("spotify:collection:tracks"))
+        assertTrue(WidgetDesign.isSafeTargetUri("obsidian://open?vault=Notes"))
+        assertTrue(!WidgetDesign.isSafeTargetUri("javascript:alert(1)"))
+        assertTrue(!WidgetDesign.isSafeTargetUri("file:///etc/passwd"))
+        assertEquals("https://m.youtube.com/watch?v=1", WidgetDesign.normalizeTargetUri("m.youtube.com/watch?v=1"))
+
+        val browserPinned = WidgetDesign(
+            title = "Study Mix",
+            subtitle = "Playlist in browser",
+            kind = "media",
+            visualStyle = WidgetDesign.STYLE_GLASS,
+            url = ytPlaylist,
+            openMode = WidgetDesign.OPEN_BROWSER
+        )
+        val decodedBrowser = WidgetDesign.fromJson(browserPinned.toJson())!!
+        assertEquals(WidgetDesign.OPEN_BROWSER, decodedBrowser.openMode)
+        assertEquals(ytPlaylist, decodedBrowser.url)
+        assertEquals("Browser · youtube.com", decodedBrowser.describeTarget())
+
+        val appWidget = WidgetDesign(
+            title = "Liked Songs",
+            subtitle = "Spotify library",
+            kind = "actions",
+            url = "spotify:collection:tracks",
+            openMode = WidgetDesign.OPEN_APP,
+            targetPackage = "com.spotify.music",
+            targetAppName = "Spotify"
+        )
+        val decodedApp = WidgetDesign.fromJson(appWidget.toJson())!!
+        assertEquals(WidgetDesign.OPEN_APP, decodedApp.openMode)
+        assertEquals("com.spotify.music", decodedApp.targetPackage)
+        assertEquals("Spotify", decodedApp.targetAppName)
+        assertEquals("Spotify · spotify link", decodedApp.describeTarget())
+    }
 }
