@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import {
   AlertCircle,
@@ -131,8 +131,8 @@ interface LatestBuildSnapshot {
   error: string | null;
 }
 
-const INSTALLED_BUILD_NAME = '0.3.14-preview';
-const INSTALLED_BUILD_CODE = 14;
+const INSTALLED_BUILD_NAME = '0.3.51';
+const INSTALLED_BUILD_CODE = 51;
 const INSTALLED_BUILD_LABEL = `v${INSTALLED_BUILD_NAME} (Build ${INSTALLED_BUILD_CODE})`;
 
 function normalizeVersionName(raw: string): string {
@@ -245,9 +245,24 @@ export function AndroidAppPreview({
   // In-app GitHub Release updater preview state (hidden until a newer build name is confirmed)
   const [showUpdateCard, setShowUpdateCard] = useState(false);
   const [simulatingUpdate, setSimulatingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<{
+    percent: number;
+    downloadedMb: number;
+    totalMb: number;
+    status: string;
+  } | null>(null);
   const [updateStatusNote, setUpdateStatusNote] = useState<string | null>(null);
+  const updateTimerRef = useRef<number | null>(null);
   const [checkingLatest, setCheckingLatest] = useState(false);
   const [latestBuild, setLatestBuild] = useState<LatestBuildSnapshot | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (updateTimerRef.current !== null) {
+        window.clearInterval(updateTimerRef.current);
+      }
+    };
+  }, []);
 
   // Phone-internal M3 Snackbar message
   const [phoneSnackbar, setPhoneSnackbar] = useState<string | null>(null);
@@ -382,13 +397,45 @@ export function AndroidAppPreview({
   };
 
   const handleSimulateUpdate = () => {
+    if (updateTimerRef.current !== null) {
+      window.clearInterval(updateTimerRef.current);
+    }
+    const targetName = latestBuild?.latestName || '0.4';
+    const totalMb = 12.4;
+    const steps = [
+      { percent: 14, status: `Downloading v${targetName}…` },
+      { percent: 36, status: `Downloading v${targetName}…` },
+      { percent: 58, status: `Downloading v${targetName}…` },
+      { percent: 81, status: `Downloading v${targetName}…` },
+      { percent: 100, status: 'Verifying checksum…' },
+      { percent: 100, status: 'Opening Android installer…' },
+    ];
+    let idx = 0;
     setSimulatingUpdate(true);
-    setUpdateStatusNote('Downloading widget-studio.apk from latest release…');
-    window.setTimeout(() => {
-      setSimulatingUpdate(false);
-      setUpdateStatusNote('SHA-256 verified · Android installer prompt opened.');
-      showPhoneToast('Installer prompt ready (0.3.14)');
-    }, 1100);
+    setUpdateStatusNote(null);
+    setUpdateProgress({ percent: 0, downloadedMb: 0, totalMb, status: 'Starting download…' });
+
+    updateTimerRef.current = window.setInterval(() => {
+      const step = steps[idx];
+      if (!step) {
+        if (updateTimerRef.current !== null) {
+          window.clearInterval(updateTimerRef.current);
+          updateTimerRef.current = null;
+        }
+        setSimulatingUpdate(false);
+        setUpdateProgress(null);
+        setUpdateStatusNote('SHA-256 verified · Android installer prompt opened.');
+        showPhoneToast(`Installer prompt ready (v${targetName})`);
+        return;
+      }
+      setUpdateProgress({
+        percent: step.percent,
+        downloadedMb: Number(((totalMb * step.percent) / 100).toFixed(1)),
+        totalMb,
+        status: step.status,
+      });
+      idx += 1;
+    }, 360);
   };
 
   const handleCheckLatestBuild = async () => {
@@ -632,11 +679,44 @@ export function AndroidAppPreview({
                             >
                               {latestBuild?.latestName
                                 ? `v${latestBuild.latestName}${latestBuild.latestCode ? ` (Build ${latestBuild.latestCode})` : ''}`
-                                : 'v0.3.51 (Build 51)'}
+                                : 'v0.4 (Build 52)'}
                             </div>
+                            {updateProgress && (
+                              <div
+                                data-testid="apk-update-progress"
+                                className="mt-2.5 flex flex-col gap-1.5"
+                              >
+                                <div className="flex items-center justify-between gap-2 text-[10px]">
+                                  <span
+                                    className="font-semibold"
+                                    style={{ color: scheme.primary }}
+                                  >
+                                    {updateProgress.status}
+                                  </span>
+                                  <span
+                                    className="tabular-nums"
+                                    style={{ color: scheme.onSurfaceVariant }}
+                                  >
+                                    {updateProgress.percent}% · {updateProgress.downloadedMb.toFixed(1)} / {updateProgress.totalMb.toFixed(1)} MB
+                                  </span>
+                                </div>
+                                <div
+                                  className="h-1.5 w-full overflow-hidden rounded-full"
+                                  style={{ backgroundColor: scheme.secondaryContainer }}
+                                >
+                                  <motion.div
+                                    className="h-full rounded-full"
+                                    initial={{ width: 0 }}
+                                    animate={{ width: `${updateProgress.percent}%` }}
+                                    transition={{ duration: 0.25, ease: 'easeOut' }}
+                                    style={{ backgroundColor: scheme.primary }}
+                                  />
+                                </div>
+                              </div>
+                            )}
                             {updateStatusNote && (
                               <p
-                                className="mt-1 text-[11px] leading-snug"
+                                className="mt-1.5 text-[11px] leading-snug"
                                 style={{ color: scheme.onSurfaceVariant }}
                               >
                                 {updateStatusNote}
@@ -645,16 +725,19 @@ export function AndroidAppPreview({
                             <div className="mt-2.5 flex items-center gap-2">
                               <button
                                 type="button"
+                                data-testid="apk-update-now"
                                 disabled={simulatingUpdate}
                                 onClick={handleSimulateUpdate}
-                                className="inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[11px] font-semibold transition-opacity hover:opacity-90 disabled:opacity-60"
+                                className="inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[11px] font-semibold transition-opacity hover:opacity-90 disabled:opacity-70"
                                 style={{
                                   backgroundColor: scheme.primary,
                                   color: scheme.onPrimary,
                                 }}
                               >
                                 <Download className="h-3 w-3" aria-hidden="true" />
-                                {simulatingUpdate ? 'Downloading…' : 'Update now'}
+                                {simulatingUpdate
+                                  ? `${updateProgress?.percent ?? 0}%`
+                                  : 'Update now'}
                               </button>
                               <button
                                 type="button"
@@ -662,6 +745,7 @@ export function AndroidAppPreview({
                                 onClick={() => {
                                   setShowUpdateCard(false);
                                   setUpdateStatusNote(null);
+                                  setUpdateProgress(null);
                                 }}
                                 className="inline-flex h-8 items-center rounded-full px-3 text-[11px] font-semibold transition-opacity hover:opacity-80 disabled:opacity-50"
                                 style={{ color: scheme.primary }}
@@ -669,6 +753,12 @@ export function AndroidAppPreview({
                                 Later
                               </button>
                             </div>
+                            <p
+                              className="mt-2 text-[10px] leading-snug"
+                              style={{ color: scheme.onSurfaceVariant }}
+                            >
+                              If Android shows &ldquo;package conflicts&rdquo;, uninstall once and install the latest signed release APK.
+                            </p>
                           </div>
                         )}
 
@@ -1945,7 +2035,7 @@ export function AndroidAppPreview({
                                     onClick={() => {
                                       setShowUpdateCard(true);
                                       setUpdateStatusNote(null);
-                                      setApkTab('create');
+                                      switchApkTab('create');
                                     }}
                                     className="inline-flex h-9 items-center justify-center rounded-full px-3.5 text-[11px] font-semibold"
                                     style={{
@@ -2477,7 +2567,7 @@ export function AndroidAppPreview({
               <p className="mt-0.5 text-xs text-m3-on-surface-variant">
                 Includes <span className="font-mono text-m3-on-surface">UpdaterManager.kt</span>,{' '}
                 <span className="font-mono text-m3-on-surface">MainActivity.kt</span>, Glance M3 widgets, and{' '}
-                <span className="font-mono text-m3-on-surface">0.3.x</span> release workflow.
+                <span className="font-mono text-m3-on-surface">v0.4+</span> release workflow.
               </p>
             </div>
             <button

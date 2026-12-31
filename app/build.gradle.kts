@@ -5,7 +5,7 @@ plugins {
 }
 
 val workflowBuildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 3
-val workflowVersionName = System.getenv("WIDGET_VERSION_NAME") ?: "0.3.0"
+val workflowVersionName = System.getenv("WIDGET_VERSION_NAME") ?: "0.4"
 val stableSigningPassword = System.getenv("WIDGETS_KEYSTORE_PASSWORD")
 
 android {

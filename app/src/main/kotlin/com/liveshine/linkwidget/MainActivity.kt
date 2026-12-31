@@ -206,6 +206,7 @@ private fun WidgetStudioApp(
     var isCheckingBuild by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<AppUpdate?>(null) }
     var isUpdating by remember { mutableStateOf(false) }
+    var updateProgress by remember { mutableStateOf<UpdateDownloadProgress?>(null) }
     var pendingDownloadId by remember { mutableStateOf<Long?>(null) }
 
     // Poll GitHub latest release on open and every 15 minutes while active
@@ -222,9 +223,15 @@ private fun WidgetStudioApp(
 
     fun launchUpdate(update: AppUpdate) {
         isUpdating = true
+        updateProgress = UpdateDownloadProgress(status = "Starting download…")
         scope.launch {
-            val result = UpdaterManager.downloadAndInstall(context, update)
+            val result = UpdaterManager.downloadAndInstall(
+                context = context,
+                update = update,
+                onProgress = { progress -> updateProgress = progress }
+            )
             isUpdating = false
+            updateProgress = null
             when (result) {
                 is UpdateResult.InstalledPromptOpened -> {
                     pendingDownloadId = null
@@ -377,6 +384,7 @@ private fun WidgetStudioApp(
                 padding = innerPadding,
                 availableUpdate = availableUpdate,
                 isUpdating = isUpdating,
+                updateProgress = updateProgress,
                 onDismissUpdate = { availableUpdate = null },
                 onStartUpdate = { update -> launchUpdate(update) },
                 url = url,
@@ -544,6 +552,7 @@ private fun WidgetStudioApp(
                 latestBuildInfo = latestBuildInfo,
                 isCheckingBuild = isCheckingBuild,
                 isUpdating = isUpdating,
+                updateProgress = updateProgress,
                 onCheckLatestBuild = {
                     isCheckingBuild = true
                     scope.launch {
@@ -647,6 +656,7 @@ private fun CreateScreen(
     padding: PaddingValues,
     availableUpdate: AppUpdate?,
     isUpdating: Boolean,
+    updateProgress: UpdateDownloadProgress?,
     onDismissUpdate: () -> Unit,
     onStartUpdate: (AppUpdate) -> Unit,
     url: String,
@@ -724,6 +734,12 @@ private fun CreateScreen(
                                 color = scheme.onSurface
                             )
                         }
+                        AnimatedVisibility(visible = isUpdating && updateProgress != null) {
+                            val current = updateProgress
+                            if (current != null) {
+                                UpdateProgressBlock(current)
+                            }
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { onStartUpdate(availableUpdate) },
@@ -737,6 +753,11 @@ private fun CreateScreen(
                                         modifier = Modifier.size(16.dp),
                                         strokeWidth = 2.dp,
                                         color = scheme.onPrimary
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        updateProgress?.percent?.let { "$it%" } ?: "Downloading…",
+                                        fontWeight = FontWeight.SemiBold
                                     )
                                 } else {
                                     Icon(
@@ -756,6 +777,11 @@ private fun CreateScreen(
                                 Text("Later", fontWeight = FontWeight.SemiBold)
                             }
                         }
+                        Text(
+                            "If Android shows \"package conflicts\", uninstall once and install the latest signed release APK.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -1954,6 +1980,7 @@ private fun SettingsScreen(
     latestBuildInfo: LatestBuildInfo?,
     isCheckingBuild: Boolean,
     isUpdating: Boolean,
+    updateProgress: UpdateDownloadProgress?,
     onCheckLatestBuild: () -> Unit,
     onInstallUpdate: (AppUpdate) -> Unit,
     connectionState: ConnectionResult?,
@@ -2295,6 +2322,12 @@ private fun SettingsScreen(
                             )
                         }
                     }
+                    AnimatedVisibility(visible = isUpdating && updateProgress != null) {
+                        val current = updateProgress
+                        if (current != null) {
+                            UpdateProgressBlock(current)
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         FilledTonalButton(
                             onClick = onCheckLatestBuild,
@@ -2323,14 +2356,94 @@ private fun SettingsScreen(
                             ) {
                                 if (isUpdating) {
                                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = scheme.onPrimary)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        updateProgress?.percent?.let { "$it%" } ?: "…",
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 } else {
                                     Text("Install latest", fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
                     }
+                    if (latestUpdate != null && info?.isUpdateAvailable == true) {
+                        Text(
+                            "If Android shows \"package conflicts\", uninstall once and install the latest signed release APK.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun UpdateProgressBlock(progress: UpdateDownloadProgress) {
+    val scheme = MaterialTheme.colorScheme
+    val pct = progress.percent
+    val sizeText = when {
+        progress.totalBytes > 0L -> {
+            val doneMb = String.format(java.util.Locale.US, "%.1f", progress.downloadedBytes / (1024f * 1024f))
+            val totalMb = String.format(java.util.Locale.US, "%.1f", progress.totalBytes / (1024f * 1024f))
+            "${pct ?: 0}% · $doneMb / $totalMb MB"
+        }
+        progress.downloadedBytes > 0L -> {
+            val doneMb = String.format(java.util.Locale.US, "%.1f", progress.downloadedBytes / (1024f * 1024f))
+            "$doneMb MB"
+        }
+        else -> ""
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                progress.status,
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.primary,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (sizeText.isNotBlank()) {
+                Text(
+                    sizeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant
+                )
+            }
+        }
+        if (pct != null) {
+            val animated by animateFloatAsState(
+                targetValue = (pct / 100f).coerceIn(0f, 1f),
+                animationSpec = tween(durationMillis = 220),
+                label = "updateDownloadProgress"
+            )
+            LinearProgressIndicator(
+                progress = { animated },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                color = scheme.primary,
+                trackColor = scheme.secondaryContainer
+            )
+        } else {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                color = scheme.primary,
+                trackColor = scheme.secondaryContainer
+            )
+        }
+    }
+}
+

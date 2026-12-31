@@ -56,10 +56,10 @@ object AppUpdateChecker {
         return try {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
             val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
-            val name = info.versionName ?: "0.3.0"
+            val name = info.versionName ?: "0.4"
             "v$name (Build $code)"
         } catch (_: Exception) {
-            "v0.3.0"
+            "v0.4"
         }
     }
 
@@ -67,9 +67,9 @@ object AppUpdateChecker {
         val (installedCode, installedName) = try {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
             val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
-            code to (info.versionName ?: "0.3.0")
+            code to (info.versionName ?: "0.4")
         } catch (_: Exception) {
-            0L to "0.3.0"
+            0L to "0.4"
         }
 
         val conn = URL(LATEST_API).openConnection() as HttpURLConnection
