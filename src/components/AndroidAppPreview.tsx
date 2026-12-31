@@ -1,0 +1,1297 @@
+import { useEffect, useState } from 'react';
+import {
+  BatteryMedium,
+  CalendarDays,
+  Camera,
+  Check,
+  Download,
+  Image as ImageIcon,
+  Layers,
+  LayoutGrid,
+  Link2,
+  Mail,
+  MessageSquare,
+  Moon,
+  Settings,
+  ShieldCheck,
+  Signal,
+  Smartphone,
+  Sparkles,
+  Sun,
+  Trash2,
+  Wifi,
+} from 'lucide-react';
+import {
+  contrastRatio,
+  WALLPAPER_PRESETS,
+  type M3ColorScheme,
+  type WallpaperPreset,
+} from '../utils/materialTheme';
+import {
+  isSafeWebUrl,
+  normalizeUrl,
+  TEMPLATE_CATALOG,
+  type CornerStyle,
+  type TemplateHint,
+  type WidgetDesign,
+  type WidgetSize,
+} from '../utils/widgetSchema';
+import { ALL_REPO_FILES } from '../android/refactoredRepo';
+import { WidgetRenderer } from './WidgetRenderer';
+
+export type PhoneScreenMode = 'app' | 'home';
+export type ApkTab = 'create' | 'library' | 'settings';
+
+interface AndroidAppPreviewProps {
+  design: WidgetDesign;
+  library: WidgetDesign[];
+  scheme: M3ColorScheme;
+  wallpaper: WallpaperPreset;
+  dynamicColor: boolean;
+  onToggleDynamicColor: (enabled: boolean) => void;
+  onUpdateDesign: (patch: Partial<WidgetDesign>) => void;
+  onSelectWallpaper: (preset: WallpaperPreset) => void;
+  onChangeSeed: (hex: string) => void;
+  onToggleDark: () => void;
+  onSelectFromLibrary: (design: WidgetDesign) => void;
+  onDeleteFromLibrary: (id: string) => void;
+  onGenerated: (design: WidgetDesign) => void;
+  onOpenRepoFiles: () => void;
+  onNotify: (message: string) => void;
+}
+
+const SIZES: WidgetSize[] = ['2x1', '2x2', '4x2', '4x3'];
+const CORNER_STYLES: { id: CornerStyle; label: string }[] = [
+  { id: 'system', label: 'System' },
+  { id: 'rounded', label: 'Soft' },
+  { id: 'compact', label: 'Tight' },
+];
+const DOCK_ICONS = [
+  { label: 'Messages', Icon: MessageSquare },
+  { label: 'Mail', Icon: Mail },
+  { label: 'Calendar', Icon: CalendarDays },
+  { label: 'Camera', Icon: Camera },
+];
+
+const SAMPLE_COVER = '/src/assets/images/media_ambient_cover_1798698781411.jpg';
+
+export function AndroidAppPreview({
+  design,
+  library,
+  scheme,
+  wallpaper,
+  dynamicColor,
+  onToggleDynamicColor,
+  onUpdateDesign,
+  onSelectWallpaper,
+  onChangeSeed,
+  onToggleDark,
+  onSelectFromLibrary,
+  onDeleteFromLibrary,
+  onGenerated,
+  onOpenRepoFiles,
+  onNotify,
+}: AndroidAppPreviewProps) {
+  const [phoneMode, setPhoneMode] = useState<PhoneScreenMode>('app');
+  const [apkTab, setApkTab] = useState<ApkTab>('create');
+
+  // Form states mirroring MainActivity.kt CreateScreen
+  const [urlInput, setUrlInput] = useState(design.url);
+  const [promptInput, setPromptInput] = useState('');
+  const [templateHint, setTemplateHint] = useState<TemplateHint>('auto');
+  const [fetchingMeta, setFetchingMeta] = useState(false);
+  const [generating, setGenerating] = useState(false);
+
+  // In-app GitHub Release updater preview state
+  const [showUpdateCard, setShowUpdateCard] = useState(true);
+  const [simulatingUpdate, setSimulatingUpdate] = useState(false);
+  const [updateStatusNote, setUpdateStatusNote] = useState<string | null>(null);
+
+  // Phone-internal M3 Snackbar message
+  const [phoneSnackbar, setPhoneSnackbar] = useState<string | null>(null);
+
+  const showPhoneToast = (message: string) => {
+    setPhoneSnackbar(message);
+    window.setTimeout(() => {
+      setPhoneSnackbar((cur) => (cur === message ? null : cur));
+    }, 3000);
+  };
+
+  useEffect(() => {
+    setUrlInput(design.url);
+  }, [design.id, design.url]);
+
+  const effectiveBg =
+    design.colorMode === 'dynamic' ? scheme.surfaceContainer : design.backgroundColor;
+  const effectiveFg = design.colorMode === 'dynamic' ? scheme.onSurface : design.textColor;
+  const fgRatio = contrastRatio(effectiveBg, effectiveFg).toFixed(1);
+
+  const handleFetchMeta = async () => {
+    const candidate = normalizeUrl(urlInput);
+    if (!candidate || !isSafeWebUrl(candidate)) {
+      showPhoneToast('Enter a valid https:// link first.');
+      return;
+    }
+    setFetchingMeta(true);
+    try {
+      const resp = await fetch('/api/fetch-link-meta', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: candidate }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        showPhoneToast(data.error || 'Could not read link details.');
+        return;
+      }
+      if (data.title && !promptInput.trim()) {
+        setPromptInput(
+          `${data.title}${data.description ? ` — ${String(data.description).slice(0, 80)}` : ''}`
+        );
+      }
+      onUpdateDesign({
+        url: data.url || candidate,
+        title: data.title ? String(data.title).slice(0, 46) : design.title,
+        subtitle: data.description ? String(data.description).slice(0, 96) : design.subtitle,
+        imageUrl: data.imageUrl || design.imageUrl,
+      });
+      showPhoneToast('Loaded link details.');
+    } catch {
+      showPhoneToast('Network error while reading link.');
+    } finally {
+      setFetchingMeta(false);
+    }
+  };
+
+  const handleGenerate = async () => {
+    const effectivePrompt = promptInput.trim() || design.title || 'Clean Material 3 widget.';
+    const safeUrl = normalizeUrl(urlInput);
+    setGenerating(true);
+    try {
+      const resp = await fetch('/api/generate-widget', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: effectivePrompt,
+          url: safeUrl,
+          templateHint,
+          sizePreset: design.sizePreset,
+          colorMode: design.colorMode,
+          isDarkTheme: scheme.dark,
+          imageUrl: design.imageUrl,
+          metadata: {
+            title: design.title,
+            description: design.subtitle,
+          },
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.design) {
+        showPhoneToast(data.error || 'Generation failed.');
+        return;
+      }
+      onGenerated(data.design as WidgetDesign);
+      showPhoneToast(`Created ${data.design.title}`);
+      onNotify(`Generated "${data.design.title}"`);
+    } catch {
+      showPhoneToast('Could not reach generator endpoint.');
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleSimulateUpdate = () => {
+    setSimulatingUpdate(true);
+    setUpdateStatusNote('Downloading widget-studio.apk from latest release…');
+    window.setTimeout(() => {
+      setSimulatingUpdate(false);
+      setUpdateStatusNote('SHA-256 verified · Android installer prompt opened.');
+      showPhoneToast('Installer prompt ready (0.3.14)');
+    }, 1100);
+  };
+
+  const handleCycleImage = () => {
+    if (design.imageUrl) {
+      onUpdateDesign({ imageUrl: '' });
+      showPhoneToast('Cleared widget image.');
+    } else {
+      onUpdateDesign({ imageUrl: SAMPLE_COVER });
+      showPhoneToast('Attached cover artwork.');
+    }
+  };
+
+  const hasCover = Boolean(design.imageUrl);
+
+  return (
+    <section className="mx-auto max-w-[1220px] px-4 py-6 sm:px-6 lg:py-8">
+      <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[400px_minmax(0,1fr)] lg:gap-10">
+        {/* LEFT COLUMN: Interactive Android 15 Phone running Widget Studio APK */}
+        <div className="flex flex-col items-center gap-3.5">
+          {/* App UI / Home Screen Switcher */}
+          <div
+            role="tablist"
+            aria-label="Phone view mode"
+            className="inline-flex w-full max-w-[366px] items-center rounded-full border border-m3-outline-variant/70 bg-m3-surface-low p-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={phoneMode === 'app'}
+              onClick={() => setPhoneMode('app')}
+              className={`inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full py-1.5 text-xs font-semibold transition-colors ${
+                phoneMode === 'app'
+                  ? 'bg-m3-primary text-m3-on-primary shadow-sm'
+                  : 'text-m3-on-surface-variant hover:text-m3-on-surface'
+              }`}
+            >
+              <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
+              App UI
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={phoneMode === 'home'}
+              onClick={() => setPhoneMode('home')}
+              className={`inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full py-1.5 text-xs font-semibold transition-colors ${
+                phoneMode === 'home'
+                  ? 'bg-m3-primary text-m3-on-primary shadow-sm'
+                  : 'text-m3-on-surface-variant hover:text-m3-on-surface'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+              Home Screen
+            </button>
+          </div>
+
+          {/* Android 15 Hardware Frame */}
+          <div className="w-full max-w-[366px] rounded-[42px] border border-m3-outline-variant/80 bg-[#0d1010] p-2.5 shadow-2xl shadow-black/25">
+            <div
+              className="relative flex h-[672px] flex-col overflow-hidden rounded-[32px]"
+              style={{
+                backgroundColor: phoneMode === 'app' ? scheme.surface : '#0d1010',
+                color: scheme.onSurface,
+              }}
+            >
+              {/* MODE A: Real MainActivity.kt Compose Material 3 Screens */}
+              {phoneMode === 'app' && (
+                <>
+                  {/* Status Bar */}
+                  <div
+                    className="flex shrink-0 items-center justify-between px-6 pb-1 pt-3 text-[11px] font-semibold tabular-nums"
+                    style={{ color: scheme.onSurface }}
+                  >
+                    <span>10:09</span>
+                    <div
+                      aria-hidden="true"
+                      className="h-3.5 w-3.5 rounded-full bg-black/80 ring-1 ring-white/10"
+                    />
+                    <div className="flex items-center gap-1.5">
+                      <Signal className="h-3 w-3" aria-hidden="true" />
+                      <Wifi className="h-3 w-3" aria-hidden="true" />
+                      <BatteryMedium className="h-3.5 w-3.5" aria-hidden="true" />
+                    </div>
+                  </div>
+
+                  {/* CenterAlignedTopAppBar */}
+                  <div
+                    className="flex h-12 shrink-0 items-center justify-center border-b px-4"
+                    style={{
+                      backgroundColor: scheme.surface,
+                      borderColor: `${scheme.outlineVariant}66`,
+                    }}
+                  >
+                    <span
+                      className="font-display text-[17px] font-semibold tracking-tight"
+                      style={{ color: scheme.onSurface }}
+                    >
+                      Widget Studio
+                    </span>
+                  </div>
+
+                  {/* Scrollable Screen Body */}
+                  <div className="studio-scroll relative flex-1 overflow-y-auto px-3.5 py-3.5">
+                    {/* TAB 1: CreateScreen */}
+                    {apkTab === 'create' && (
+                      <div className="flex flex-col gap-3.5 pb-4">
+                        {/* Restored In-App GitHub Release Updater Card */}
+                        {showUpdateCard && (
+                          <div
+                            data-testid="apk-update-card"
+                            className="rounded-2xl p-3.5 shadow-sm"
+                            style={{
+                              backgroundColor: scheme.surfaceLow,
+                              border: `1px solid ${scheme.outlineVariant}66`,
+                            }}
+                          >
+                            <div
+                              className="text-[10px] font-semibold"
+                              style={{ color: scheme.primary }}
+                            >
+                              Update available
+                            </div>
+                            <div
+                              className="mt-0.5 text-[14px] font-semibold"
+                              style={{ color: scheme.onSurface }}
+                            >
+                              Widget Studio 0.3.14
+                            </div>
+                            {updateStatusNote && (
+                              <p
+                                className="mt-1 text-[11px] leading-snug"
+                                style={{ color: scheme.onSurfaceVariant }}
+                              >
+                                {updateStatusNote}
+                              </p>
+                            )}
+                            <div className="mt-2.5 flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={simulatingUpdate}
+                                onClick={handleSimulateUpdate}
+                                className="inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[11px] font-semibold transition-opacity hover:opacity-90 disabled:opacity-60"
+                                style={{
+                                  backgroundColor: scheme.primary,
+                                  color: scheme.onPrimary,
+                                }}
+                              >
+                                <Download className="h-3 w-3" aria-hidden="true" />
+                                {simulatingUpdate ? 'Downloading…' : 'Update now'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={simulatingUpdate}
+                                onClick={() => {
+                                  setShowUpdateCard(false);
+                                  setUpdateStatusNote(null);
+                                }}
+                                className="inline-flex h-8 items-center rounded-full px-3 text-[11px] font-semibold transition-opacity hover:opacity-80 disabled:opacity-50"
+                                style={{ color: scheme.primary }}
+                              >
+                                Later
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Latest Widget Card matching MainActivity.kt ElevatedCard */}
+                        <div
+                          className="rounded-2xl p-3.5 shadow-sm"
+                          style={{
+                            backgroundColor: scheme.surfaceLow,
+                            border: `1px solid ${scheme.outlineVariant}66`,
+                          }}
+                        >
+                          <div className="mb-2.5 flex items-center justify-between gap-2">
+                            <span
+                              className="truncate text-[10px] font-semibold"
+                              style={{ color: scheme.primary }}
+                            >
+                              Latest · {design.kind} · {design.sizePreset}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setPhoneMode('home')}
+                              className="whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold transition-opacity hover:opacity-90"
+                              style={{
+                                backgroundColor: scheme.secondaryContainer,
+                                color: scheme.onSecondaryContainer,
+                              }}
+                            >
+                              Add to home screen
+                            </button>
+                          </div>
+                          <WidgetRenderer design={design} scheme={scheme} compactPreview />
+                        </div>
+
+                        {/* Link OutlinedTextField */}
+                        <div className="flex flex-col gap-1">
+                          <label
+                            htmlFor="apk-url"
+                            className="text-[11px] font-medium"
+                            style={{ color: scheme.onSurfaceVariant }}
+                          >
+                            Link (optional)
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              id="apk-url"
+                              type="url"
+                              value={urlInput}
+                              onChange={(e) => setUrlInput(e.target.value)}
+                              placeholder="https://example.com"
+                              className="h-9 min-w-0 flex-1 rounded-xl border bg-transparent px-3 text-xs outline-none focus:ring-2"
+                              style={{
+                                borderColor: scheme.outlineVariant,
+                                color: scheme.onSurface,
+                              }}
+                            />
+                            <button
+                              type="button"
+                              onClick={handleFetchMeta}
+                              disabled={fetchingMeta}
+                              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-semibold transition-opacity hover:opacity-85 disabled:opacity-50"
+                              style={{
+                                borderColor: scheme.outlineVariant,
+                                color: scheme.onSurface,
+                              }}
+                            >
+                              <Link2 className="h-3 w-3" aria-hidden="true" />
+                              {fetchingMeta ? '…' : 'Fetch'}
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Prompt OutlinedTextField */}
+                        <div className="flex flex-col gap-1">
+                          <label
+                            htmlFor="apk-prompt"
+                            className="text-[11px] font-medium"
+                            style={{ color: scheme.onSurfaceVariant }}
+                          >
+                            Describe your widget
+                          </label>
+                          <textarea
+                            id="apk-prompt"
+                            rows={2}
+                            value={promptInput}
+                            onChange={(e) => setPromptInput(e.target.value)}
+                            placeholder="Study tracker at 68%, calm daily agenda, quick shortcuts…"
+                            className="w-full resize-none rounded-xl border bg-transparent px-3 py-2 text-xs leading-snug outline-none focus:ring-2"
+                            style={{
+                              borderColor: scheme.outlineVariant,
+                              color: scheme.onSurface,
+                            }}
+                          />
+                        </div>
+
+                        {/* Template FilterChips (non-destructive) */}
+                        <div>
+                          <div
+                            className="mb-1.5 text-[11px] font-semibold"
+                            style={{ color: scheme.onSurface }}
+                          >
+                            Template
+                          </div>
+                          <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-1">
+                            {TEMPLATE_CATALOG.map((item) => {
+                              const selected = templateHint === item.id;
+                              return (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  onClick={() => setTemplateHint(item.id)}
+                                  className="shrink-0 whitespace-nowrap rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors"
+                                  style={
+                                    selected
+                                      ? {
+                                          backgroundColor: scheme.secondaryContainer,
+                                          borderColor: 'transparent',
+                                          color: scheme.onSecondaryContainer,
+                                        }
+                                      : {
+                                          backgroundColor: 'transparent',
+                                          borderColor: scheme.outlineVariant,
+                                          color: scheme.onSurfaceVariant,
+                                        }
+                                  }
+                                >
+                                  {item.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Size SegmentedButtonRow */}
+                        <div>
+                          <div
+                            className="mb-1.5 text-[11px] font-semibold"
+                            style={{ color: scheme.onSurface }}
+                          >
+                            Size
+                          </div>
+                          <div
+                            className="grid grid-cols-4 overflow-hidden rounded-full border"
+                            style={{ borderColor: scheme.outlineVariant }}
+                          >
+                            {SIZES.map((s, idx) => {
+                              const active = design.sizePreset === s;
+                              return (
+                                <button
+                                  key={s}
+                                  type="button"
+                                  onClick={() => onUpdateDesign({ sizePreset: s })}
+                                  className="py-1.5 text-[11px] font-semibold tabular-nums transition-colors"
+                                  style={{
+                                    backgroundColor: active
+                                      ? scheme.secondaryContainer
+                                      : 'transparent',
+                                    color: active
+                                      ? scheme.onSecondaryContainer
+                                      : scheme.onSurfaceVariant,
+                                    borderLeft:
+                                      idx > 0 ? `1px solid ${scheme.outlineVariant}` : undefined,
+                                  }}
+                                >
+                                  {s}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Color source SegmentedButtonRow */}
+                        <div>
+                          <div
+                            className="mb-1.5 text-[11px] font-semibold"
+                            style={{ color: scheme.onSurface }}
+                          >
+                            Color source
+                          </div>
+                          <div
+                            className="grid grid-cols-2 overflow-hidden rounded-full border"
+                            style={{ borderColor: scheme.outlineVariant }}
+                          >
+                            {(
+                              [
+                                ['dynamic', 'Dynamic'],
+                                ['ai', 'AI palette'],
+                              ] as const
+                            ).map(([mode, label], idx) => {
+                              const active =
+                                mode === 'dynamic'
+                                  ? design.colorMode === 'dynamic'
+                                  : design.colorMode !== 'dynamic';
+                              return (
+                                <button
+                                  key={mode}
+                                  type="button"
+                                  onClick={() => onUpdateDesign({ colorMode: mode })}
+                                  className="py-1.5 text-[11px] font-semibold transition-colors"
+                                  style={{
+                                    backgroundColor: active
+                                      ? scheme.secondaryContainer
+                                      : 'transparent',
+                                    color: active
+                                      ? scheme.onSecondaryContainer
+                                      : scheme.onSurfaceVariant,
+                                    borderLeft:
+                                      idx > 0 ? `1px solid ${scheme.outlineVariant}` : undefined,
+                                  }}
+                                >
+                                  {label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Image + Generate Buttons */}
+                        <div className="flex items-center gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={handleCycleImage}
+                            className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-full border text-xs font-semibold transition-opacity hover:opacity-85"
+                            style={{
+                              borderColor: scheme.outlineVariant,
+                              color: scheme.onSurface,
+                            }}
+                          >
+                            <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                            {hasCover ? 'Image set' : 'Image'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleGenerate}
+                            disabled={generating}
+                            className="inline-flex h-10 flex-[1.5] items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-60"
+                            style={{
+                              backgroundColor: scheme.primary,
+                              color: scheme.onPrimary,
+                            }}
+                          >
+                            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                            {generating ? 'Generating…' : 'Generate widget'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* TAB 2: LibraryScreen */}
+                    {apkTab === 'library' && (
+                      <div className="flex flex-col gap-2.5 pb-4">
+                        {library.length === 0 ? (
+                          <div className="py-16 text-center">
+                            <div
+                              className="text-sm font-semibold"
+                              style={{ color: scheme.onSurface }}
+                            >
+                              No saved widgets yet
+                            </div>
+                            <p
+                              className="mt-1 text-xs"
+                              style={{ color: scheme.onSurfaceVariant }}
+                            >
+                              Create a widget to see it saved here for reuse.
+                            </p>
+                          </div>
+                        ) : (
+                          library.map((item) => (
+                            <div
+                              key={item.id}
+                              className="flex items-center gap-2.5 rounded-2xl p-3 shadow-sm"
+                              style={{
+                                backgroundColor: scheme.surfaceLow,
+                                border: `1px solid ${scheme.outlineVariant}66`,
+                              }}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div
+                                  className="truncate text-[13px] font-semibold"
+                                  style={{ color: scheme.onSurface }}
+                                >
+                                  {item.title}
+                                </div>
+                                <div
+                                  className="mt-0.5 truncate text-[10px]"
+                                  style={{ color: scheme.onSurfaceVariant }}
+                                >
+                                  {item.kind} · {item.colorMode} · {item.sizePreset}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onSelectFromLibrary(item);
+                                  setApkTab('create');
+                                  showPhoneToast(`Active widget: ${item.title}`);
+                                }}
+                                className="rounded-full px-3 py-1.5 text-[11px] font-semibold"
+                                style={{
+                                  backgroundColor: scheme.secondaryContainer,
+                                  color: scheme.onSecondaryContainer,
+                                }}
+                              >
+                                Use
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteFromLibrary(item.id)}
+                                aria-label={`Delete ${item.title}`}
+                                className="rounded-full p-1.5 transition-opacity hover:opacity-75"
+                                style={{ color: scheme.onSurfaceVariant }}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+
+                    {/* TAB 3: SettingsScreen */}
+                    {apkTab === 'settings' && (
+                      <div className="flex flex-col gap-3 pb-4">
+                        <div
+                          className="flex items-center justify-between gap-3 rounded-2xl p-3.5 shadow-sm"
+                          style={{
+                            backgroundColor: scheme.surfaceLow,
+                            border: `1px solid ${scheme.outlineVariant}66`,
+                          }}
+                        >
+                          <div className="min-w-0">
+                            <div
+                              className="text-[13px] font-semibold"
+                              style={{ color: scheme.onSurface }}
+                            >
+                              Dynamic wallpaper colors
+                            </div>
+                            <p
+                              className="mt-0.5 text-[11px] leading-snug"
+                              style={{ color: scheme.onSurfaceVariant }}
+                            >
+                              Sync app and widgets with Android 12+ Material You.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={dynamicColor}
+                            aria-label="Dynamic wallpaper colors"
+                            onClick={() => onToggleDynamicColor(!dynamicColor)}
+                            className="relative h-7 w-12 shrink-0 rounded-full transition-colors"
+                            style={{
+                              backgroundColor: dynamicColor
+                                ? scheme.primary
+                                : scheme.surfaceHigh,
+                            }}
+                          >
+                            <span
+                              className="absolute top-1 h-5 w-5 rounded-full transition-transform"
+                              style={{
+                                left: dynamicColor ? '24px' : '4px',
+                                backgroundColor: dynamicColor
+                                  ? scheme.onPrimary
+                                  : scheme.onSurfaceVariant,
+                              }}
+                            />
+                          </button>
+                        </div>
+
+                        <div
+                          className="rounded-2xl p-3.5 shadow-sm"
+                          style={{
+                            backgroundColor: scheme.surfaceLow,
+                            border: `1px solid ${scheme.outlineVariant}66`,
+                          }}
+                        >
+                          <div className="flex items-center gap-2">
+                            <ShieldCheck
+                              className="h-4 w-4 shrink-0"
+                              style={{ color: scheme.primary }}
+                              aria-hidden="true"
+                            />
+                            <div
+                              className="text-[13px] font-semibold"
+                              style={{ color: scheme.onSurface }}
+                            >
+                              Gemini API key (Android APK)
+                            </div>
+                          </div>
+                          <p
+                            className="mt-1.5 text-[11px] leading-relaxed"
+                            style={{ color: scheme.onSurfaceVariant }}
+                          >
+                            On the installed APK, your key is encrypted locally in Android Keystore.
+                            This live browser preview generates via the server route automatically.
+                          </p>
+                        </div>
+
+                        <div
+                          className="rounded-2xl p-3.5 shadow-sm"
+                          style={{
+                            backgroundColor: scheme.surfaceLow,
+                            border: `1px solid ${scheme.outlineVariant}66`,
+                          }}
+                        >
+                          <div
+                            className="text-[13px] font-semibold"
+                            style={{ color: scheme.onSurface }}
+                          >
+                            In-app updates
+                          </div>
+                          <p
+                            className="mt-1 text-[11px] leading-relaxed"
+                            style={{ color: scheme.onSurfaceVariant }}
+                          >
+                            Polls <span className="font-mono">liveshine/Widgets</span> releases
+                            every 15 minutes and verifies the SHA-256 checksum before launching the
+                            Android installer.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowUpdateCard(true);
+                              setUpdateStatusNote(null);
+                              setApkTab('create');
+                            }}
+                            className="mt-2.5 inline-flex h-8 items-center rounded-full px-3.5 text-[11px] font-semibold"
+                            style={{
+                              backgroundColor: scheme.secondaryContainer,
+                              color: scheme.onSecondaryContainer,
+                            }}
+                          >
+                            Check preview update card
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Phone-internal M3 Snackbar */}
+                  {phoneSnackbar && (
+                    <div
+                      role="status"
+                      className="mx-3 mb-2 rounded-xl px-3.5 py-2.5 text-[11px] font-medium shadow-lg"
+                      style={{
+                        backgroundColor: scheme.onSurface,
+                        color: scheme.surface,
+                      }}
+                    >
+                      {phoneSnackbar}
+                    </div>
+                  )}
+
+                  {/* Material 3 NavigationBar */}
+                  <nav
+                    aria-label="Android app navigation"
+                    className="grid h-[68px] shrink-0 grid-cols-3 border-t px-2"
+                    style={{
+                      backgroundColor: scheme.surfaceLow,
+                      borderColor: `${scheme.outlineVariant}55`,
+                    }}
+                  >
+                    {(
+                      [
+                        { id: 'create', label: 'Create', Icon: Sparkles },
+                        { id: 'library', label: 'Library', Icon: Layers },
+                        { id: 'settings', label: 'Settings', Icon: Settings },
+                      ] as const
+                    ).map(({ id, label, Icon }) => {
+                      const active = apkTab === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => setApkTab(id)}
+                          aria-current={active ? 'page' : undefined}
+                          className="flex flex-col items-center justify-center gap-1"
+                        >
+                          <span
+                            className="flex h-7 w-14 items-center justify-center rounded-full transition-colors"
+                            style={{
+                              backgroundColor: active
+                                ? scheme.secondaryContainer
+                                : 'transparent',
+                              color: active
+                                ? scheme.onSecondaryContainer
+                                : scheme.onSurfaceVariant,
+                            }}
+                          >
+                            <Icon className="h-4 w-4" aria-hidden="true" />
+                          </span>
+                          <span
+                            className="text-[10px] font-semibold"
+                            style={{
+                              color: active ? scheme.onSurface : scheme.onSurfaceVariant,
+                            }}
+                          >
+                            {label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </nav>
+                  <div
+                    className="flex h-4 shrink-0 items-center justify-center"
+                    style={{ backgroundColor: scheme.surfaceLow }}
+                  >
+                    <div
+                      className="h-1 w-24 rounded-full opacity-45"
+                      style={{ backgroundColor: scheme.onSurface }}
+                    />
+                  </div>
+                </>
+              )}
+
+              {/* MODE B: Android 15 Home Screen showing live LinkGlanceWidget */}
+              {phoneMode === 'home' && (
+                <div className="relative flex h-full flex-col">
+                  <img
+                    src={wallpaper.imageUrl}
+                    alt={`${wallpaper.label} Android wallpaper`}
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 h-full w-full object-cover"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0"
+                    style={{
+                      background: scheme.dark
+                        ? 'linear-gradient(180deg, rgba(10,12,12,0.5) 0%, rgba(10,12,12,0.22) 50%, rgba(10,12,12,0.66) 100%)'
+                        : 'linear-gradient(180deg, rgba(255,255,255,0.28) 0%, rgba(15,18,16,0.06) 50%, rgba(15,18,16,0.42) 100%)',
+                    }}
+                  />
+
+                  {/* Status Bar */}
+                  <div
+                    className={`relative flex items-center justify-between px-6 pt-3 text-[11px] font-semibold tabular-nums ${
+                      scheme.dark ? 'text-white/95' : 'text-[#141715]'
+                    }`}
+                  >
+                    <span>10:09</span>
+                    <div className="flex items-center gap-1.5">
+                      <Signal className="h-3 w-3" aria-hidden="true" />
+                      <Wifi className="h-3 w-3" aria-hidden="true" />
+                      <BatteryMedium className="h-3.5 w-3.5" aria-hidden="true" />
+                    </div>
+                  </div>
+
+                  {/* Placed Glance Widget */}
+                  <div className="relative flex flex-1 flex-col items-center justify-center px-4">
+                    <div
+                      className={`flex w-full transition-all duration-200 ${
+                        design.sizePreset === '2x2' ? 'justify-start' : 'justify-center'
+                      }`}
+                    >
+                      <WidgetRenderer design={design} scheme={scheme} />
+                    </div>
+
+                    {/* Quick resize row on home screen */}
+                    <div className="mt-5 inline-flex items-center gap-1 rounded-full bg-black/35 p-1 backdrop-blur-md">
+                      {SIZES.map((s) => {
+                        const active = design.sizePreset === s;
+                        return (
+                          <button
+                            key={s}
+                            type="button"
+                            onClick={() => onUpdateDesign({ sizePreset: s })}
+                            className={`rounded-full px-2.5 py-1 text-[10px] font-semibold tabular-nums transition-colors ${
+                              active ? 'bg-white text-[#101412]' : 'text-white/85 hover:text-white'
+                            }`}
+                          >
+                            {s}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Themed Material You Dock */}
+                  <div className="relative flex flex-col gap-3 px-5 pb-4">
+                    <div className="flex items-center justify-around">
+                      {DOCK_ICONS.map(({ label, Icon }) => (
+                        <div key={label} className="flex flex-col items-center gap-1">
+                          <div
+                            className="flex h-11 w-11 items-center justify-center rounded-full shadow-sm"
+                            style={{
+                              backgroundColor: scheme.primaryContainer,
+                              color: scheme.onPrimaryContainer,
+                            }}
+                          >
+                            <Icon className="h-5 w-5" aria-hidden="true" />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="mx-auto mt-1 h-1 w-24 rounded-full bg-white/75" />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* RIGHT COLUMN: Live APK Controls & Inspector */}
+        <div className="flex flex-col gap-5">
+          {/* Intro strip */}
+          <div className="flex flex-col gap-1">
+            <h1 className="font-display text-2xl font-semibold tracking-tight text-m3-on-surface sm:text-[28px]">
+              Interactive APK preview
+            </h1>
+            <p className="max-w-[62ch] text-sm leading-relaxed text-m3-on-surface-variant">
+              Test every screen of <span className="font-medium text-m3-on-surface">Widget Studio</span> right here before pushing to{' '}
+              <span className="font-mono text-xs text-m3-on-surface">liveshine/Widgets</span>. Your existing GitHub Release updater and signing setup stay intact.
+            </p>
+          </div>
+
+          {/* 1. Material You Environment & Updater Preview */}
+          <div className="rounded-3xl border border-m3-outline-variant/65 bg-m3-surface-low p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-m3-on-surface">
+                  Material You theme &amp; wallpaper
+                </h2>
+                <p className="text-xs text-m3-on-surface-variant">
+                  {dynamicColor
+                    ? `Dynamic colors extracted from ${wallpaper.label}`
+                    : 'Using calm Sage fallback from Theme.kt'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onToggleDynamicColor(!dynamicColor)}
+                  className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-medium transition-colors ${
+                    dynamicColor
+                      ? 'border-transparent bg-m3-primary-container text-m3-on-primary-container'
+                      : 'border-m3-outline-variant text-m3-on-surface-variant hover:text-m3-on-surface'
+                  }`}
+                >
+                  {dynamicColor && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                  Dynamic Color
+                </button>
+                <button
+                  type="button"
+                  onClick={onToggleDark}
+                  aria-label={scheme.dark ? 'Switch to light theme' : 'Switch to dark theme'}
+                  className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full border border-m3-outline-variant px-3 text-xs font-medium text-m3-on-surface transition-colors hover:bg-m3-surface-container"
+                >
+                  {scheme.dark ? (
+                    <Sun className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <Moon className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  {scheme.dark ? 'Dark' : 'Light'}
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-2.5">
+                {WALLPAPER_PRESETS.map((preset) => {
+                  const active = wallpaper.id === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => onSelectWallpaper(preset)}
+                      aria-label={`${preset.label} wallpaper`}
+                      aria-pressed={active}
+                      className={`group flex flex-col items-center gap-1.5`}
+                    >
+                      <span
+                        className={`h-10 w-10 overflow-hidden rounded-full transition-transform ${
+                          active
+                            ? 'scale-105 ring-2 ring-m3-primary ring-offset-2 ring-offset-m3-surface-low'
+                            : 'opacity-80 group-hover:opacity-100'
+                        }`}
+                      >
+                        <img
+                          src={preset.imageUrl}
+                          alt={preset.label}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover"
+                        />
+                      </span>
+                      <span className="text-[10px] font-medium text-m3-on-surface-variant">
+                        {preset.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-m3-on-surface-variant">
+                <span>Custom seed</span>
+                <input
+                  type="color"
+                  aria-label="Custom Material You seed color"
+                  value={scheme.seed}
+                  onChange={(e) => {
+                    onToggleDynamicColor(true);
+                    onChangeSeed(e.target.value);
+                  }}
+                  className="h-8 w-8 cursor-pointer overflow-hidden rounded-full border border-m3-outline-variant bg-transparent p-0"
+                />
+              </label>
+            </div>
+
+            {/* Active tonal palette & update banner preview toggle */}
+            <div className="mt-4 flex flex-col gap-3 border-t border-m3-outline-variant/50 pt-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-1.5">
+                {[
+                  { name: 'Primary', hex: scheme.primary },
+                  { name: 'Container', hex: scheme.primaryContainer },
+                  { name: 'Secondary', hex: scheme.secondaryContainer },
+                  { name: 'Surface', hex: scheme.surfaceContainer },
+                  { name: 'Ink', hex: scheme.onSurface },
+                ].map((s) => (
+                  <div
+                    key={s.name}
+                    title={`${s.name}: ${s.hex}`}
+                    className="h-5 w-8 rounded-md border border-black/10"
+                    style={{ backgroundColor: s.hex }}
+                  />
+                ))}
+                <span className="ml-2 font-mono text-[11px] tabular-nums text-m3-on-surface-variant">
+                  {fgRatio}:1 AA
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowUpdateCard((prev) => !prev);
+                  setUpdateStatusNote(null);
+                  setPhoneMode('app');
+                  setApkTab('create');
+                }}
+                className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-xs font-medium transition-colors ${
+                  showUpdateCard
+                    ? 'border-m3-primary/40 bg-m3-primary-container/60 text-m3-on-primary-container'
+                    : 'border-m3-outline-variant text-m3-on-surface-variant hover:text-m3-on-surface'
+                }`}
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                {showUpdateCard ? 'Update card visible' : 'Preview update card'}
+              </button>
+            </div>
+          </div>
+
+          {/* 2. Live Widget Fine-Tune */}
+          <div className="rounded-3xl border border-m3-outline-variant/65 bg-m3-surface-low p-5">
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-m3-on-surface">
+                Edit active widget live
+              </h2>
+              <div className="flex items-center gap-1 rounded-full bg-m3-surface-container p-0.5">
+                {CORNER_STYLES.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => onUpdateDesign({ cornerStyle: c.id })}
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      design.cornerStyle === c.id
+                        ? 'bg-m3-primary text-m3-on-primary'
+                        : 'text-m3-on-surface-variant hover:text-m3-on-surface'
+                    }`}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-medium text-m3-on-surface-variant">Eyebrow</span>
+                <input
+                  type="text"
+                  value={design.eyebrow}
+                  onChange={(e) => onUpdateDesign({ eyebrow: e.target.value })}
+                  className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-medium text-m3-on-surface-variant">
+                  Button label
+                </span>
+                <input
+                  type="text"
+                  value={design.buttonLabel}
+                  onChange={(e) => onUpdateDesign({ buttonLabel: e.target.value })}
+                  className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 sm:col-span-2">
+                <span className="text-[11px] font-medium text-m3-on-surface-variant">Title</span>
+                <input
+                  type="text"
+                  value={design.title}
+                  onChange={(e) => onUpdateDesign({ title: e.target.value })}
+                  className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 sm:col-span-2">
+                <span className="text-[11px] font-medium text-m3-on-surface-variant">
+                  Subtitle
+                </span>
+                <input
+                  type="text"
+                  value={design.subtitle}
+                  onChange={(e) => onUpdateDesign({ subtitle: e.target.value })}
+                  className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
+                />
+              </label>
+
+              {design.kind === 'progress' && (
+                <label className="flex flex-col gap-1.5 sm:col-span-2">
+                  <div className="flex items-center justify-between text-[11px] font-medium text-m3-on-surface-variant">
+                    <span>Progress percent</span>
+                    <span className="font-mono tabular-nums text-m3-on-surface">
+                      {design.progressPercent}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={design.progressPercent}
+                    onChange={(e) =>
+                      onUpdateDesign({ progressPercent: Number(e.target.value) })
+                    }
+                    className="accent-[var(--m3-primary)]"
+                  />
+                </label>
+              )}
+
+              {design.kind === 'metric' && (
+                <>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] font-medium text-m3-on-surface-variant">
+                      Metric value
+                    </span>
+                    <input
+                      type="text"
+                      value={design.metricValue}
+                      onChange={(e) => onUpdateDesign({ metricValue: e.target.value })}
+                      className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] font-medium text-m3-on-surface-variant">
+                      Metric label
+                    </span>
+                    <input
+                      type="text"
+                      value={design.metricLabel}
+                      onChange={(e) => onUpdateDesign({ metricLabel: e.target.value })}
+                      className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
+                    />
+                  </label>
+                </>
+              )}
+
+              {design.colorMode !== 'dynamic' && (
+                <div className="flex flex-wrap items-center gap-4 pt-1 sm:col-span-2">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-m3-on-surface-variant">
+                    <span>Card</span>
+                    <input
+                      type="color"
+                      value={design.backgroundColor}
+                      onChange={(e) => onUpdateDesign({ backgroundColor: e.target.value })}
+                      className="h-7 w-7 cursor-pointer rounded-full border border-m3-outline-variant p-0"
+                    />
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-m3-on-surface-variant">
+                    <span>Accent</span>
+                    <input
+                      type="color"
+                      value={design.accentColor}
+                      onChange={(e) => onUpdateDesign({ accentColor: e.target.value })}
+                      className="h-7 w-7 cursor-pointer rounded-full border border-m3-outline-variant p-0"
+                    />
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-m3-on-surface-variant">
+                    <span>Text</span>
+                    <input
+                      type="color"
+                      value={design.textColor}
+                      onChange={(e) => onUpdateDesign({ textColor: e.target.value })}
+                      className="h-7 w-7 cursor-pointer rounded-full border border-m3-outline-variant p-0"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 3. Synced GitHub Repo Strip */}
+          <div className="flex flex-col justify-between gap-3 rounded-3xl border border-m3-outline-variant/65 bg-m3-surface-low px-5 py-4 sm:flex-row sm:items-center">
+            <div className="min-w-0">
+              <div className="text-sm font-semibold text-m3-on-surface">
+                {ALL_REPO_FILES.length} Android files synced for push
+              </div>
+              <p className="mt-0.5 text-xs text-m3-on-surface-variant">
+                Includes <span className="font-mono text-m3-on-surface">UpdaterManager.kt</span>,{' '}
+                <span className="font-mono text-m3-on-surface">MainActivity.kt</span>, Glance M3 widgets, and{' '}
+                <span className="font-mono text-m3-on-surface">0.3.x</span> release workflow.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenRepoFiles}
+              className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-m3-outline-variant bg-m3-surface px-4 text-xs font-semibold text-m3-on-surface transition-colors hover:bg-m3-surface-container"
+            >
+              Inspect repo files
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

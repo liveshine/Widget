@@ -1,0 +1,205 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useEffect, useMemo, useState } from 'react';
+import {
+  applyM3SchemeToDocument,
+  generateM3ColorScheme,
+  WALLPAPER_PRESETS,
+  type WallpaperPreset,
+} from './utils/materialTheme';
+import { SEED_WIDGETS, type WidgetDesign } from './utils/widgetSchema';
+import { downloadAndroidRepoZip } from './android/refactoredRepo';
+import { TopBar, type ActiveTab } from './components/TopBar';
+import { AndroidAppPreview } from './components/AndroidAppPreview';
+import { AndroidExportView } from './components/AndroidExportView';
+
+const STORAGE_KEY = 'widget_studio_m3_library_v1';
+const THEME_KEY = 'widget_studio_m3_theme_v1';
+const FALLBACK_SAGE_SEED = '#3B6352';
+
+function loadLibrary(): WidgetDesign[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return SEED_WIDGETS;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+  } catch {
+    // ignore storage errors
+  }
+  return SEED_WIDGETS;
+}
+
+function loadThemePrefs(): {
+  wallpaperId: string;
+  seed: string;
+  dark: boolean;
+  dynamicColor: boolean;
+} {
+  try {
+    const raw = window.localStorage.getItem(THEME_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.seed === 'string') {
+        return {
+          wallpaperId: typeof parsed.wallpaperId === 'string' ? parsed.wallpaperId : 'sage',
+          seed: parsed.seed,
+          dark: Boolean(parsed.dark),
+          dynamicColor:
+            typeof parsed.dynamicColor === 'boolean' ? parsed.dynamicColor : true,
+        };
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {
+    wallpaperId: WALLPAPER_PRESETS[0].id,
+    seed: WALLPAPER_PRESETS[0].seed,
+    dark: false,
+    dynamicColor: true,
+  };
+}
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<ActiveTab>('preview');
+  const [library, setLibrary] = useState<WidgetDesign[]>(() => loadLibrary());
+  const [activeDesign, setActiveDesign] = useState<WidgetDesign>(
+    () => loadLibrary()[0] ?? SEED_WIDGETS[0]
+  );
+  const [themePrefs, setThemePrefs] = useState(() => loadThemePrefs());
+  const [downloading, setDownloading] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const effectiveSeed = themePrefs.dynamicColor ? themePrefs.seed : FALLBACK_SAGE_SEED;
+  const scheme = useMemo(
+    () => generateM3ColorScheme(effectiveSeed, themePrefs.dark),
+    [effectiveSeed, themePrefs.dark]
+  );
+
+  const wallpaper = useMemo(
+    () => WALLPAPER_PRESETS.find((w) => w.id === themePrefs.wallpaperId) ?? WALLPAPER_PRESETS[0],
+    [themePrefs.wallpaperId]
+  );
+
+  useEffect(() => {
+    applyM3SchemeToDocument(scheme);
+    try {
+      window.localStorage.setItem(THEME_KEY, JSON.stringify(themePrefs));
+    } catch {
+      // ignore storage errors
+    }
+  }, [scheme, themePrefs]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(library));
+    } catch {
+      // ignore storage errors
+    }
+  }, [library]);
+
+  const notify = (message: string) => {
+    setToast(message);
+    window.setTimeout(() => {
+      setToast((current) => (current === message ? null : current));
+    }, 2800);
+  };
+
+  const handleSelectWallpaper = (preset: WallpaperPreset) => {
+    setThemePrefs((prev) => ({
+      ...prev,
+      wallpaperId: preset.id,
+      seed: preset.seed,
+      dark: preset.defaultDark,
+    }));
+  };
+
+  const handleUpdateDesign = (patch: Partial<WidgetDesign>) => {
+    setActiveDesign((prev) => ({ ...prev, ...patch, updatedAt: Date.now() }));
+  };
+
+  const handleGenerated = (design: WidgetDesign) => {
+    setActiveDesign(design);
+    setLibrary((prev) => [design, ...prev.filter((item) => item.id !== design.id)]);
+  };
+
+  const handleDelete = (id: string) => {
+    setLibrary((prev) => prev.filter((item) => item.id !== id));
+    notify('Removed widget from library');
+  };
+
+  const handleDownloadZip = async () => {
+    setDownloading(true);
+    try {
+      await downloadAndroidRepoZip();
+      notify('Downloaded widget-studio-material3.zip');
+    } catch {
+      notify('Could not generate ZIP archive.');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-m3-surface text-m3-on-surface">
+      <TopBar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        onDownloadZip={handleDownloadZip}
+        downloading={downloading}
+      />
+
+      <main>
+        {activeTab === 'preview' && (
+          <AndroidAppPreview
+            design={activeDesign}
+            library={library}
+            scheme={scheme}
+            wallpaper={wallpaper}
+            dynamicColor={themePrefs.dynamicColor}
+            onToggleDynamicColor={(enabled) =>
+              setThemePrefs((prev) => ({ ...prev, dynamicColor: enabled }))
+            }
+            onUpdateDesign={handleUpdateDesign}
+            onSelectWallpaper={handleSelectWallpaper}
+            onChangeSeed={(hex) => setThemePrefs((prev) => ({ ...prev, seed: hex }))}
+            onToggleDark={() => setThemePrefs((prev) => ({ ...prev, dark: !prev.dark }))}
+            onSelectFromLibrary={(design) => setActiveDesign(design)}
+            onDeleteFromLibrary={handleDelete}
+            onGenerated={handleGenerated}
+            onOpenRepoFiles={() => setActiveTab('export')}
+            onNotify={notify}
+          />
+        )}
+
+        {activeTab === 'export' && (
+          <AndroidExportView
+            onDownloadZip={handleDownloadZip}
+            downloading={downloading}
+            onNotify={notify}
+          />
+        )}
+      </main>
+
+      <footer className="mt-8 border-t border-m3-outline-variant/50 py-5">
+        <div className="mx-auto flex max-w-[1220px] flex-wrap items-center justify-between gap-2 px-4 text-xs text-m3-on-surface-variant sm:px-6">
+          <span>Widget Studio · Material 3 APK preview for liveshine/Widgets</span>
+          <span>Keep signing/widget-studio-signing.p12.enc.b64 when pushing</span>
+        </div>
+      </footer>
+
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full bg-m3-on-surface px-5 py-2.5 text-xs font-medium text-m3-surface shadow-lg"
+        >
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
