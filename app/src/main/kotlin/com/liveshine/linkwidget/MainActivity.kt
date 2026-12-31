@@ -244,43 +244,43 @@ private fun WidgetStudioApp(
                     if (key.isNullOrBlank()) {
                         tab = 2
                         scope.launch { snackbar.showSnackbar("Add your Gemini API key in Settings first.") }
-                        return@CreateScreen
-                    }
-                    isGenerating = true
-                    scope.launch {
-                        try {
-                            val cleanedUrl = url.trim().let {
-                                if (it.isBlank()) "" else if (it.startsWith("http")) it else "https://$it"
-                            }
-                            val result = withContext(Dispatchers.IO) {
-                                val meta = if (cleanedUrl.isNotBlank()) {
-                                    runCatching { LinkReader.read(cleanedUrl) }
-                                        .getOrElse { LinkMetadata(cleanedUrl, "Widget", "", "") }
-                                } else LinkMetadata("", prompt.take(46), "", "")
+                    } else {
+                        isGenerating = true
+                        scope.launch {
+                            try {
+                                val cleanedUrl = url.trim().let {
+                                    if (it.isBlank()) "" else if (it.startsWith("http")) it else "https://$it"
+                                }
+                                val result = withContext(Dispatchers.IO) {
+                                    val meta = if (cleanedUrl.isNotBlank()) {
+                                        runCatching { LinkReader.read(cleanedUrl) }
+                                            .getOrElse { LinkMetadata(cleanedUrl, "Widget", "", "") }
+                                    } else LinkMetadata("", prompt.take(46), "", "")
 
-                                val generated = GeminiClient.generate(
-                                    apiKey = key,
-                                    model = GeminiClient.DEFAULT_MODEL,
-                                    instruction = prompt.ifBlank { "Clean Material 3 widget." },
-                                    metadata = meta,
-                                    imageUri = imageUri,
-                                    sizePreset = sizePreset,
-                                    templateHint = template,
-                                    colorMode = colorMode,
-                                    isDarkTheme = darkTheme
-                                )
-                                val cachedPath = WidgetImageCache.cacheIfNeeded(context, generated)
-                                generated.copy(cachedImagePath = cachedPath)
+                                    val generated = GeminiClient.generate(
+                                        apiKey = key,
+                                        model = GeminiClient.DEFAULT_MODEL,
+                                        instruction = prompt.ifBlank { "Clean Material 3 widget." },
+                                        metadata = meta,
+                                        imageUri = imageUri,
+                                        sizePreset = sizePreset,
+                                        templateHint = template,
+                                        colorMode = colorMode,
+                                        isDarkTheme = darkTheme
+                                    )
+                                    val cachedPath = WidgetImageCache.cacheIfNeeded(context, generated)
+                                    generated.copy(cachedImagePath = cachedPath)
+                                }
+                                WidgetPreferences.saveLatest(context, result)
+                                LinkGlanceWidget().updateAll(context)
+                                latest = result
+                                recent = WidgetPreferences.getRecent(context)
+                                snackbar.showSnackbar("Created ${result.title}")
+                            } catch (e: Exception) {
+                                snackbar.showSnackbar(e.message ?: "Generation failed.")
+                            } finally {
+                                isGenerating = false
                             }
-                            WidgetPreferences.saveLatest(context, result)
-                            LinkGlanceWidget().updateAll(context)
-                            latest = result
-                            recent = WidgetPreferences.getRecent(context)
-                            snackbar.showSnackbar("Created ${result.title}")
-                        } catch (e: Exception) {
-                            snackbar.showSnackbar(e.message ?: "Generation failed.")
-                        } finally {
-                            isGenerating = false
                         }
                     }
                 },

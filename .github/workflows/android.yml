@@ -27,7 +27,15 @@ jobs:
         with:
           gradle-version: "8.10.2"
       - name: Run unit tests
-        run: gradle testDebugUnitTest
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! gradle testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee gradle-test.log; then
+            grep -E '^(e:|FAILURE:|> |Caused by:|Execution failed|.*ERROR:|.*FAILED)' gradle-test.log | head -n 20 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit 1
+          fi
       - name: Restore persistent signing key
         if: env.WIDGETS_KEYSTORE_PASSWORD != ''
         shell: bash
