@@ -22,9 +22,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.liveshine.linkwidget.R
+
+val OutfitFont = FontFamily(
+    Font(R.font.outfit_medium, FontWeight.Medium),
+    Font(R.font.outfit_semibold, FontWeight.SemiBold),
+    Font(R.font.outfit_bold, FontWeight.Bold)
+)
+
+val PlusJakartaSansFont = FontFamily(
+    Font(R.font.plus_jakarta_sans_regular, FontWeight.Normal),
+    Font(R.font.plus_jakarta_sans_medium, FontWeight.Medium),
+    Font(R.font.plus_jakarta_sans_semibold, FontWeight.SemiBold),
+    Font(R.font.plus_jakarta_sans_bold, FontWeight.Bold)
+)
 
 private val FallbackDark = darkColorScheme(
     primary = Color(0xFFA5D0BC),
@@ -61,12 +77,21 @@ private val FallbackLight = lightColorScheme(
 )
 
 private val StudioTypography = Typography(
-    headlineSmall = TextStyle(fontSize = 24.sp, fontWeight = FontWeight.SemiBold, lineHeight = 30.sp),
-    titleLarge = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold, lineHeight = 26.sp),
-    titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 22.sp),
-    bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
-    labelLarge = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium),
-    labelSmall = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.2.sp)
+    displayLarge = TextStyle(fontFamily = OutfitFont, fontSize = 57.sp, lineHeight = 64.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
+    displayMedium = TextStyle(fontFamily = OutfitFont, fontSize = 45.sp, lineHeight = 52.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
+    displaySmall = TextStyle(fontFamily = OutfitFont, fontSize = 36.sp, lineHeight = 44.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp),
+    headlineLarge = TextStyle(fontFamily = OutfitFont, fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp),
+    headlineMedium = TextStyle(fontFamily = OutfitFont, fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp),
+    headlineSmall = TextStyle(fontFamily = OutfitFont, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp),
+    titleLarge = TextStyle(fontFamily = OutfitFont, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp),
+    titleMedium = TextStyle(fontFamily = PlusJakartaSansFont, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
+    titleSmall = TextStyle(fontFamily = PlusJakartaSansFont, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),
+    bodyLarge = TextStyle(fontFamily = PlusJakartaSansFont, fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Normal),
+    bodyMedium = TextStyle(fontFamily = PlusJakartaSansFont, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal),
+    bodySmall = TextStyle(fontFamily = PlusJakartaSansFont, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Normal),
+    labelLarge = TextStyle(fontFamily = PlusJakartaSansFont, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
+    labelMedium = TextStyle(fontFamily = PlusJakartaSansFont, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
+    labelSmall = TextStyle(fontFamily = PlusJakartaSansFont, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.2.sp)
 )
 
 private val StudioShapes = Shapes(
@@ -881,7 +906,7 @@ private fun WidgetStudioApp(
                             }
                             Text(
                                 "Widget Studio",
-                                style = MaterialTheme.typography.titleMedium.copy(
+                                style = MaterialTheme.typography.titleLarge.copy(
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -1695,7 +1720,7 @@ private fun MiniWidgetCanvas(
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(eyebrowText, style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.SemiBold)
-                        Text(metricValueText, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = fgColor)
+                        Text(metricValueText, style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold), color = fgColor)
                         Text(metricLabelText, style = MaterialTheme.typography.bodySmall, color = mutedColor, maxLines = 1)
                     }
                     Surface(shape = RoundedCornerShape(999.dp), color = accentColor, contentColor = onAccentColor) {
@@ -1723,7 +1748,7 @@ private fun MiniWidgetCanvas(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(nowDate, style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.SemiBold)
-                        Text(nowTime, fontSize = 36.sp, fontWeight = FontWeight.Bold, color = fgColor)
+                        Text(nowTime, style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold), color = fgColor)
                     }
                     Column(horizontalAlignment = Alignment.End, modifier = Modifier.weight(1f)) {
                         Text(titleText, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1746,7 +1771,7 @@ private fun MiniWidgetCanvas(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(monthName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                            Text(dayNum, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                            Text(dayNum, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold))
                         }
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -2273,6 +2298,24 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
+      - name: Ensure bundled font resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          FONT_DIR="app/src/main/res/font"
+          mkdir -p "$FONT_DIR"
+          download_if_missing() {
+            if [ ! -s "$FONT_DIR/$1" ]; then
+              curl -fsSL "$2" -o "$FONT_DIR/$1"
+            fi
+          }
+          download_if_missing "plus_jakarta_sans_regular.ttf" "https://fonts.gstatic.com/s/plusjakartasans/v12/LDIbaomQNQcsA88c7O9yZ4KMCoOg4IA6-91aHEjcWuA_qU7NSg.ttf"
+          download_if_missing "plus_jakarta_sans_medium.ttf"  "https://fonts.gstatic.com/s/plusjakartasans/v12/LDIbaomQNQcsA88c7O9yZ4KMCoOg4IA6-91aHEjcWuA_m07NSg.ttf"
+          download_if_missing "plus_jakarta_sans_semibold.ttf" "https://fonts.gstatic.com/s/plusjakartasans/v12/LDIbaomQNQcsA88c7O9yZ4KMCoOg4IA6-91aHEjcWuA_d0nNSg.ttf"
+          download_if_missing "plus_jakarta_sans_bold.ttf"    "https://fonts.gstatic.com/s/plusjakartasans/v12/LDIbaomQNQcsA88c7O9yZ4KMCoOg4IA6-91aHEjcWuA_TknNSg.ttf"
+          download_if_missing "outfit_medium.ttf"             "https://fonts.gstatic.com/s/outfit/v15/QGYyz_MVcBeNP4NjuGObqx1XmO1I4QK1C4E.ttf"
+          download_if_missing "outfit_semibold.ttf"           "https://fonts.gstatic.com/s/outfit/v15/QGYyz_MVcBeNP4NjuGObqx1XmO1I4e6yC4E.ttf"
+          download_if_missing "outfit_bold.ttf"               "https://fonts.gstatic.com/s/outfit/v15/QGYyz_MVcBeNP4NjuGObqx1XmO1I4deyC4E.ttf"
       - name: Run unit tests
         shell: bash
         run: |

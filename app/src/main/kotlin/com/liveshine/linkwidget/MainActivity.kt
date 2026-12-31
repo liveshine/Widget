@@ -243,7 +243,7 @@ private fun WidgetStudioApp(
                             }
                             Text(
                                 "Widget Studio",
-                                style = MaterialTheme.typography.titleMedium.copy(
+                                style = MaterialTheme.typography.titleLarge.copy(
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -1057,7 +1057,7 @@ private fun MiniWidgetCanvas(
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(eyebrowText, style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.SemiBold)
-                        Text(metricValueText, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = fgColor)
+                        Text(metricValueText, style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold), color = fgColor)
                         Text(metricLabelText, style = MaterialTheme.typography.bodySmall, color = mutedColor, maxLines = 1)
                     }
                     Surface(shape = RoundedCornerShape(999.dp), color = accentColor, contentColor = onAccentColor) {
@@ -1085,7 +1085,7 @@ private fun MiniWidgetCanvas(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(nowDate, style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.SemiBold)
-                        Text(nowTime, fontSize = 36.sp, fontWeight = FontWeight.Bold, color = fgColor)
+                        Text(nowTime, style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold), color = fgColor)
                     }
                     Column(horizontalAlignment = Alignment.End, modifier = Modifier.weight(1f)) {
                         Text(titleText, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1108,7 +1108,7 @@ private fun MiniWidgetCanvas(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(monthName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                            Text(dayNum, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                            Text(dayNum, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold))
                         }
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {

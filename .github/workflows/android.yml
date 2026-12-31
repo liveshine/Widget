@@ -42,6 +42,24 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
+      - name: Ensure bundled font resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          FONT_DIR="app/src/main/res/font"
+          mkdir -p "$FONT_DIR"
+          download_if_missing() {
+            if [ ! -s "$FONT_DIR/$1" ]; then
+              curl -fsSL "$2" -o "$FONT_DIR/$1"
+            fi
+          }
+          download_if_missing "plus_jakarta_sans_regular.ttf" "https://fonts.gstatic.com/s/plusjakartasans/v12/LDIbaomQNQcsA88c7O9yZ4KMCoOg4IA6-91aHEjcWuA_qU7NSg.ttf"
+          download_if_missing "plus_jakarta_sans_medium.ttf"  "https://fonts.gstatic.com/s/plusjakartasans/v12/LDIbaomQNQcsA88c7O9yZ4KMCoOg4IA6-91aHEjcWuA_m07NSg.ttf"
+          download_if_missing "plus_jakarta_sans_semibold.ttf" "https://fonts.gstatic.com/s/plusjakartasans/v12/LDIbaomQNQcsA88c7O9yZ4KMCoOg4IA6-91aHEjcWuA_d0nNSg.ttf"
+          download_if_missing "plus_jakarta_sans_bold.ttf"    "https://fonts.gstatic.com/s/plusjakartasans/v12/LDIbaomQNQcsA88c7O9yZ4KMCoOg4IA6-91aHEjcWuA_TknNSg.ttf"
+          download_if_missing "outfit_medium.ttf"             "https://fonts.gstatic.com/s/outfit/v15/QGYyz_MVcBeNP4NjuGObqx1XmO1I4QK1C4E.ttf"
+          download_if_missing "outfit_semibold.ttf"           "https://fonts.gstatic.com/s/outfit/v15/QGYyz_MVcBeNP4NjuGObqx1XmO1I4e6yC4E.ttf"
+          download_if_missing "outfit_bold.ttf"               "https://fonts.gstatic.com/s/outfit/v15/QGYyz_MVcBeNP4NjuGObqx1XmO1I4deyC4E.ttf"
       - name: Run unit tests
         shell: bash
         run: |
