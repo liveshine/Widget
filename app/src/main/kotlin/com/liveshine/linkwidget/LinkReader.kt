@@ -17,6 +17,8 @@ object LinkReader {
             val schemeLabel = cleaned.substringBefore(':', "App").replaceFirstChar { it.uppercase() }
             return LinkMetadata(cleaned, "$schemeLabel shortcut", "", "")
         }
+        val ytMeta = tryYoutubeOEmbed(cleaned)
+        if (ytMeta != null) return ytMeta
         val fallback = try { URL(cleaned).host.removePrefix("www.") } catch (_: Exception) { cleaned }
         var title = fallback
         var description = ""
@@ -52,6 +54,41 @@ object LinkReader {
         }
         return LinkMetadata(url, title.take(100), description.take(220), imageUrl)
     }
+
+    private fun tryYoutubeOEmbed(cleanedUrl: String): LinkMetadata? = runCatching {
+        val parsed = URL(cleanedUrl)
+        val host = parsed.host.lowercase()
+        val isYoutube = host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtu.be"
+        if (!isYoutube) return null
+        val canonical = if (host == "m.youtube.com") {
+            cleanedUrl.replaceFirst("://m.youtube.com", "://www.youtube.com", ignoreCase = true)
+        } else {
+            cleanedUrl
+        }
+        val endpoint = "https://www.youtube.com/oembed?url=${java.net.URLEncoder.encode(canonical, "UTF-8")}&format=json"
+        val conn = URL(endpoint).openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "GET"
+            conn.connectTimeout = 4_500
+            conn.readTimeout = 4_500
+            conn.setRequestProperty("Accept", "application/json")
+            if (conn.responseCode !in 200..299) return null
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val json = org.json.JSONObject(body)
+            val title = decode(json.optString("title")).take(100)
+            val author = decode(json.optString("author_name"))
+            val thumb = json.optString("thumbnail_url").trim().takeIf { WidgetDesign.isWebUrl(it) }.orEmpty()
+            if (title.isBlank() && thumb.isBlank()) return null
+            LinkMetadata(
+                url = cleanedUrl,
+                title = title.ifBlank { "YouTube Playlist" },
+                description = if (author.isNotBlank()) "By $author".take(220) else "YouTube playlist",
+                imageUrl = thumb
+            )
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
 
     private fun findTitle(html: String): String =
         Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))

@@ -120,14 +120,16 @@ object GeminiClient {
         metadata: LinkMetadata,
         imageUri: String,
         sizePreset: String,
-        templateHint: String = "auto",
-        visualStyleHint: String = "auto",
+        layoutHint: String = "auto",
+        finishHint: String = "auto",
         colorMode: String = WidgetDesign.COLOR_DYNAMIC,
         isDarkTheme: Boolean = true,
         effort: String = DEFAULT_EFFORT,
         openModeHint: String = WidgetDesign.OPEN_AUTO,
         targetPackageHint: String = "",
         targetAppNameHint: String = "",
+        targetActivityHint: String = "",
+        targetShortcutLabelHint: String = "",
         onStatus: (String) -> Unit = {}
     ): GenerateOutcome = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
@@ -137,20 +139,75 @@ object GeminiClient {
         require(Regex("^[A-Za-z0-9._-]{1,100}$").matches(modelId)) {
             "Model ID contains unsupported characters."
         }
-        val requestedKind = templateHint.lowercase().takeIf {
-            it == "auto" || it in SUPPORTED_KINDS
+        val requestedLayout = layoutHint.lowercase().takeIf {
+            it == "auto" || it in WidgetDesign.LAYOUT_MODES
         } ?: "auto"
-        val requestedStyle = visualStyleHint.lowercase().takeIf {
-            it == "auto" || it in WidgetDesign.VISUAL_STYLES
+        val requestedFinish = finishHint.lowercase().takeIf {
+            it == "auto" || it in WidgetDesign.SURFACE_FINISHES
         } ?: "auto"
         val normalizedOpenMode = WidgetDesign.sanitizeOpenMode(openModeHint)
         val normalizedTargetPkg = WidgetDesign.sanitizePackageName(targetPackageHint)
+        val normalizedTargetAct = WidgetDesign.sanitizeActivityName(targetActivityHint)
         val cleanTargetAppName = targetAppNameHint.trim().take(48)
+        val cleanTargetShortcutLabel = targetShortcutLabelHint.trim().take(48)
+
+        val blockItemSchema = JSONObject()
+            .put("type", "OBJECT")
+            .put("properties", JSONObject()
+                .put("id", JSONObject().put("type", "STRING"))
+                .put("type", JSONObject().put("type", "STRING"))
+                .put("label", JSONObject().put("type", "STRING"))
+                .put("value", JSONObject().put("type", "STRING"))
+                .put("caption", JSONObject().put("type", "STRING"))
+                .put("trend", JSONObject().put("type", "STRING"))
+                .put("eventTitle", JSONObject().put("type", "STRING"))
+                .put("targetDate", JSONObject().put("type", "STRING"))
+                .put("note", JSONObject().put("type", "STRING"))
+                .put("current", JSONObject().put("type", "INTEGER"))
+                .put("target", JSONObject().put("type", "INTEGER"))
+                .put("step", JSONObject().put("type", "INTEGER"))
+                .put("unit", JSONObject().put("type", "STRING"))
+                .put("segments", JSONObject().put("type", "INTEGER"))
+                .put("days", JSONObject().put("type", "ARRAY").put("items",
+                    JSONObject().put("type", "OBJECT").put("properties", JSONObject()
+                        .put("label", JSONObject().put("type", "STRING"))
+                        .put("done", JSONObject().put("type", "BOOLEAN"))
+                    ).put("required", JSONArray(listOf("label", "done")))
+                ))
+                .put("items", JSONObject().put("type", "ARRAY").put("items",
+                    JSONObject().put("type", "OBJECT").put("properties", JSONObject()
+                        .put("text", JSONObject().put("type", "STRING"))
+                        .put("done", JSONObject().put("type", "BOOLEAN"))
+                    ).put("required", JSONArray(listOf("text", "done")))
+                ))
+                .put("points", JSONObject().put("type", "ARRAY").put("items", JSONObject().put("type", "INTEGER")))
+                .put("cityLabel", JSONObject().put("type", "STRING"))
+                .put("offsetMinutes", JSONObject().put("type", "INTEGER"))
+                .put("badgeText", JSONObject().put("type", "STRING"))
+                .put("entries", JSONObject().put("type", "ARRAY").put("items", JSONObject().put("type", "STRING")))
+                .put("activeIndex", JSONObject().put("type", "INTEGER"))
+                .put("ctaLabel", JSONObject().put("type", "STRING"))
+                .put("tiles", JSONObject().put("type", "ARRAY").put("items",
+                    JSONObject().put("type", "OBJECT").put("properties", JSONObject()
+                        .put("label", JSONObject().put("type", "STRING"))
+                        .put("url", JSONObject().put("type", "STRING"))
+                        .put("targetPackage", JSONObject().put("type", "STRING"))
+                        .put("targetActivity", JSONObject().put("type", "STRING"))
+                    ).put("required", JSONArray(listOf("label", "url")))
+                ))
+                .put("subtitle", JSONObject().put("type", "STRING"))
+                .put("badge", JSONObject().put("type", "STRING"))
+                .put("text", JSONObject().put("type", "STRING"))
+                .put("author", JSONObject().put("type", "STRING"))
+            )
+            .put("required", JSONArray(listOf("id", "type")))
 
         val schema = JSONObject()
             .put("type", "OBJECT")
             .put("properties", JSONObject()
                 .put("kind", JSONObject().put("type", "STRING"))
+                .put("layoutMode", JSONObject().put("type", "STRING"))
+                .put("surfaceFinish", JSONObject().put("type", "STRING"))
                 .put("visualStyle", JSONObject().put("type", "STRING"))
                 .put("openMode", JSONObject().put("type", "STRING"))
                 .put("eyebrow", JSONObject().put("type", "STRING"))
@@ -163,6 +220,7 @@ object GeminiClient {
                 .put("targetValue", JSONObject().put("type", "INTEGER"))
                 .put("stepSize", JSONObject().put("type", "INTEGER"))
                 .put("liveSource", JSONObject().put("type", "STRING"))
+                .put("liveCity", JSONObject().put("type", "STRING"))
                 .put("items", JSONObject().put("type", "ARRAY").put("items", JSONObject().put("type", "STRING")))
                 .put("actions", JSONObject().put("type", "ARRAY").put("items",
                     JSONObject().put("type", "OBJECT").put("properties", JSONObject()
@@ -175,6 +233,7 @@ object GeminiClient {
                 .put("textColor", JSONObject().put("type", "STRING"))
                 .put("accentColor", JSONObject().put("type", "STRING"))
                 .put("imageUrl", JSONObject().put("type", "STRING"))
+                .put("blocks", JSONObject().put("type", "ARRAY").put("items", blockItemSchema))
                 .put("customProps", JSONObject().put("type", "ARRAY").put("items",
                     JSONObject().put("type", "OBJECT").put("properties", JSONObject()
                         .put("key", JSONObject().put("type", "STRING"))
@@ -183,52 +242,65 @@ object GeminiClient {
                         .put("value", JSONObject().put("type", "STRING"))
                         .put("options", JSONObject().put("type", "ARRAY").put("items", JSONObject().put("type", "STRING")))
                         .put("field", JSONObject().put("type", "STRING"))
-                    ).put("required", JSONArray(listOf("key", "label", "type", "value", "options", "field")))
+                        .put("blockId", JSONObject().put("type", "STRING"))
+                        .put("propKey", JSONObject().put("type", "STRING"))
+                    ).put("required", JSONArray(listOf("key", "label", "type", "value", "options", "field", "blockId", "propKey")))
                 ))
                 .put("designNotes", JSONObject().put("type", "STRING"))
             )
             .put("required", JSONArray(listOf(
-                "kind", "visualStyle", "openMode", "eyebrow", "title", "subtitle", "metricValue", "metricLabel",
-                "progressPercent", "currentValue", "targetValue", "stepSize", "liveSource",
-                "items", "actions", "buttonLabel",
-                "backgroundColor", "textColor", "accentColor", "imageUrl", "customProps", "designNotes"
+                "kind", "layoutMode", "surfaceFinish", "visualStyle", "openMode", "eyebrow", "title", "subtitle",
+                "metricValue", "metricLabel", "progressPercent", "currentValue", "targetValue", "stepSize",
+                "liveSource", "liveCity", "items", "actions", "buttonLabel",
+                "backgroundColor", "textColor", "accentColor", "imageUrl", "blocks", "customProps", "designNotes"
             )))
 
         val systemInstruction = """
-            You are a senior Android Material 3 and Jetpack Glance widget designer.
-            Craft modern, layered Bento, interactive home-screen widgets for Android 15 / Material You.
-            Return ONLY one valid JSON object with keys: kind, visualStyle, openMode, eyebrow, title, subtitle, metricValue, metricLabel, progressPercent, currentValue, targetValue, stepSize, liveSource, items, actions, buttonLabel, backgroundColor, textColor, accentColor, imageUrl, customProps, designNotes.
+            You are a bespoke Android 15 Material 3 widget architect.
+            Compose every widget from 1 to 3 synergistic interactive blocks inside blocks[] paired with an evocative layoutMode and surfaceFinish so different requests look distinctly unique.
+            Block types for blocks[]:
+            - "countdown": (eventTitle, targetDate "YYYY-MM-DD", note)
+            - "ring_gauge": tap -/+ circular ring (label, current, target, step, unit)
+            - "bar_meter": segmented/smooth progress bar with -/+ controls (label, current, target, step, unit, segments)
+            - "streak_dots": tappable 5-7 day dots (label, days: [{label, done}])
+            - "checklist": checkable rows (label, items: [{text, done}])
+            - "flashcard": tap-to-cycle card deck (label, entries: string[], activeIndex: 0, ctaLabel)
+            - "live_clock": real ticking clock (cityLabel, offsetMinutes, badgeText) — use 2 blocks for dual-timezone
+            - "hero_stat": bold readout (label, value, caption, trend: up|down|flat)
+            - "sparkline": compact chart (label, points: 5-8 ints)
+            - "action_tiles": 1-4 shortcut pills (label, tiles: [{label, url}] from allowed URLs)
+            - "media_card": poster/launcher card (label, subtitle, badge)
+            - "quote_note": editorial quote/note (text, author)
+            layoutMode: editorial-stack, split-hero, bento-mosaic, poster-card, compact-bar.
+            surfaceFinish: layered-bento, frosted-glass, obsidian-bold, dot-matrix (Nothing OS tactile dot-grid in obsidian #111113 or chalk #F2F2F0 with crimson LED #D71921 accent), editorial-paper (warm paper cream with dark ink), matte-tonal.
             Rules:
-            - Prefer interactive templates (progress, list, metric, clock, calendar, actions) or use actions/text/image/media when designing link or app shortcut cards.
-            - visualStyle must be one of: bento, glass, bold, minimal.
-            - openMode must be one of: auto, browser, app. Set "browser" when the user asks to open a web link (like YouTube playlists or articles) in their default web browser instead of a native app; set "app" when opening a native installed phone app or deep link; else "auto".
-            - liveSource must be one of: none, weather, crypto, fx, quote (set weather/crypto/fx/quote only if user wants live auto-updating data).
-            - For progress/habit widgets, provide realistic targetValue (e.g. 8 glasses, 100%, 30 mins), currentValue, stepSize (e.g. 1 or 10), and matching progressPercent so the home-screen -/+ buttons work immediately!
-            - For list widgets, supply 3-4 concise checkable tasks in items so users can tick/untick them right on the home screen.
-            - ALWAYS include 4 to 8 customProps entries so the user can customize this widget later in Library without calling AI again. Each item has: key (short camelCase), label (friendly label), type (text, number, toggle, choice, or color), value (string; "true"/"false" for toggle, #RRGGBB for color), options (2-5 strings for choice, else []), and field (one of: title, subtitle, eyebrow, url, openMode, targetPackage, buttonLabel, metricValue, metricLabel, backgroundColor, textColor, accentColor, visualStyle, cornerStyle, sizePreset, liveCity, currentValue, targetValue, stepSize, showEyebrow, showSubtitle, density, or ""). Include showEyebrow toggle, showSubtitle toggle, density choice ["cozy","compact"], accentColor color, plus widget-specific controls.
-            - Modular editable design: keep eyebrow, title, subtitle, buttonLabel short and independent for zero-AI tweaking later.
-            - Natural Sentence case or Title Case; avoid shouting ALL CAPS.
-            - For clock widgets, omit time numbers because Android TextClock renders live time.
-            - Action URLs must match Source URL, deep links, or URLs written inside the user prompt verbatim.
-            - Guarantee WCAG AA contrast: textColor >= 4.5:1 and accentColor >= 3.0:1 vs backgroundColor.
-            - designNotes: one short tip naming which fields or interactive controls the user can customize.
+            - Vary palette and surfaceFinish purposefully to match mood (dot-matrix with signal red #D71921 for Nothing-style tactical cards, warm paper for reading/checklists, frosted glass for live weather/playlists, obsidian bold for quick launchers, layered bento for habits).
+            - For playlists or web links (e.g. YouTube lecture playlists), use the real provided Page title, Page description, and Preview image URL in a media_card + direct action_tiles ("Open Playlist", verbatim Source URL, openMode: "browser"). NEVER invent fake lecture counts or watch progress!
+            - Zero-hallucination: NEVER invent fake device status (like "Connected", "Home 5GHz Wi-Fi active", "85% battery") in hero_stat; App/Settings launchers use action_tiles or media_card ONLY. For dual-timezone clocks, use strictly live_clock blocks — do NOT staple unrelated focus meters onto a clock. NEVER invent fake exam dates or venue names when not provided.
+            - openMode must be: auto, browser, or app ("browser" opens web links in default browser; "app" opens inside installed app/deep link).
+            - liveSource: none, weather, crypto, fx, or quote. Put city in liveCity when weather.
+            - ALWAYS output 2 to 6 customProps strictly tied to THIS widget's real content and blocks using blockId + propKey (e.g. countdown targetDate with type "date", checklist itemsText or flashcard entriesText with type "multiline", ring/bar target/step/unit, live_clock cityLabel/offsetMinutes, or liveCity). NEVER output generic showEyebrow, showSubtitle, or density boilerplate!
+            - Keep URLs verbatim from Source URL or user prompt. NEVER invent content:// or file:// URLs in action_tiles or customProps; leave tile url empty "" when launching the widget's target app/screen. Countdown targetDate MUST be strictly after Today's date. Ensure WCAG AA contrast (textColor >= 4.5:1, accentColor >= 3.0:1 vs backgroundColor). Natural Sentence/Title Case.
         """.trimIndent()
 
+        val todayIso = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
         val prompt = """
-            Design an interactive Bento Material 3 Android home-screen widget.
-            Template hint: $requestedKind
-            Visual style hint: $requestedStyle
+            Compose a unique, interactive Android home-screen widget blueprint.
+            Today's date (YYYY-MM-DD): $todayIso
+            Layout hint: $requestedLayout (${if (requestedLayout == "auto") "pick best layoutMode" else "use this layoutMode"})
+            Surface finish hint: $requestedFinish (${if (requestedFinish == "auto") "pick best surfaceFinish" else "use this surfaceFinish"})
             Target size: $sizePreset
             Color mode: $colorMode (system theme: ${if (isDarkTheme) "dark" else "light"})
             Source URL or deep link: ${metadata.url.ifBlank { "(standalone)" }}
             Open mode hint: $normalizedOpenMode
             Target installed app: ${cleanTargetAppName.ifBlank { normalizedTargetPkg.ifBlank { "(auto)" } }}
+            Target in-app screen: ${cleanTargetShortcutLabel.ifBlank { normalizedTargetAct.ifBlank { "(default)" } }}
             Page title: ${metadata.title}
             Page description: ${metadata.description}
             Preview image: ${metadata.imageUrl}
             Local image attached: ${if (imageUri.isBlank()) "no" else "yes"}
             User request: ${instruction.take(700)}
-            Make it crisp, match the desired style & look, and remain easy to customize later.
+            Compose 1-3 complementary blocks in blocks[] and widget-specific customProps bound via blockId and propKey.
         """.trimIndent()
 
         var useSchema = true
@@ -316,13 +388,15 @@ object GeminiClient {
                     metadata = metadata,
                     imageUri = imageUri,
                     sizePreset = sizePreset,
-                    requestedKind = requestedKind,
-                    requestedStyle = requestedStyle,
+                    requestedLayout = requestedLayout,
+                    requestedFinish = requestedFinish,
                     colorMode = colorMode,
                     instruction = instruction,
                     openModeHint = normalizedOpenMode,
                     targetPackageHint = normalizedTargetPkg,
-                    targetAppNameHint = cleanTargetAppName
+                    targetAppNameHint = cleanTargetAppName,
+                    targetActivityHint = normalizedTargetAct,
+                    targetShortcutLabelHint = cleanTargetShortcutLabel
                 )
                 return@withContext GenerateOutcome(design = design, usedModel = modelId)
             } catch (e: SocketTimeoutException) {
@@ -418,18 +492,31 @@ object GeminiClient {
         }
     }
 
+    private fun inferKindFromBlocks(blocks: List<WidgetBlock>): String = when (blocks.firstOrNull()?.type) {
+        WidgetBlock.RING_GAUGE, WidgetBlock.BAR_METER, WidgetBlock.STREAK_DOTS -> "progress"
+        WidgetBlock.CHECKLIST -> "list"
+        WidgetBlock.COUNTDOWN -> "calendar"
+        WidgetBlock.LIVE_CLOCK -> "clock"
+        WidgetBlock.ACTION_TILES -> "actions"
+        WidgetBlock.MEDIA_CARD -> "media"
+        WidgetBlock.HERO_STAT, WidgetBlock.SPARKLINE -> "metric"
+        else -> "text"
+    }
+
     private fun parseResponse(
         raw: String,
         metadata: LinkMetadata,
         imageUri: String,
         sizePreset: String,
-        requestedKind: String,
-        requestedStyle: String,
+        requestedLayout: String,
+        requestedFinish: String,
         colorMode: String,
         instruction: String,
         openModeHint: String,
         targetPackageHint: String,
-        targetAppNameHint: String
+        targetAppNameHint: String,
+        targetActivityHint: String,
+        targetShortcutLabelHint: String
     ): WidgetDesign {
         val parts = JSONObject(raw).optJSONArray("candidates")?.optJSONObject(0)
             ?.optJSONObject("content")?.optJSONArray("parts") ?: JSONArray()
@@ -445,6 +532,7 @@ object GeminiClient {
         }
         val json = JSONObject(text.substring(start, end + 1))
 
+        val parsedBlocks = WidgetDesign.sanitizeBlocksJson(json.optJSONArray("blocks"))
         val cleanUrl = WidgetDesign.normalizeTargetUri(metadata.url)
         val allowedUrls = LinkedHashSet<String>().apply {
             if (cleanUrl.isNotBlank() && WidgetDesign.isSafeTargetUri(cleanUrl)) add(cleanUrl)
@@ -453,48 +541,74 @@ object GeminiClient {
                 if (WidgetDesign.isSafeTargetUri(candidate)) add(candidate)
             }
         }
+        val checklistBlock = parsedBlocks.firstOrNull { it.type == WidgetBlock.CHECKLIST }
+        val gaugeBlock = parsedBlocks.firstOrNull { it.type == WidgetBlock.RING_GAUGE || it.type == WidgetBlock.BAR_METER }
+        val tilesBlock = parsedBlocks.firstOrNull { it.type == WidgetBlock.ACTION_TILES }
+        val sparkBlock = parsedBlocks.firstOrNull { it.type == WidgetBlock.SPARKLINE }
+
         val items = buildList {
             val arr = json.optJSONArray("items") ?: JSONArray()
-            for (i in 0 until minOf(arr.length(), 5)) {
+            for (i in 0 until minOf(arr.length(), 6)) {
                 arr.optString(i).trim().takeIf { it.isNotBlank() }?.let { add(it.take(70)) }
             }
-        }
+        }.ifEmpty { checklistBlock?.items?.map { it.text }.orEmpty() }
+        val checkedItems = items.indices.map { idx -> checklistBlock?.items?.getOrNull(idx)?.done ?: false }
+
         val actions = buildList {
             val arr = json.optJSONArray("actions") ?: JSONArray()
             for (i in 0 until minOf(arr.length(), 4)) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val label = obj.optString("label").trim().take(22)
                 val dest = WidgetDesign.normalizeTargetUri(obj.optString("url"))
-                if (label.isNotBlank() && dest in allowedUrls) add(WidgetAction(label, dest))
+                if (label.isNotBlank() && (allowedUrls.isEmpty() || dest in allowedUrls)) add(WidgetAction(label, dest))
             }
+        }.ifEmpty { tilesBlock?.tiles?.filter { it.url.isNotBlank() }.orEmpty() }
+
+        val kindRaw = json.optString("kind", "").lowercase()
+        val kind = when {
+            kindRaw in SUPPORTED_KINDS -> kindRaw
+            parsedBlocks.isNotEmpty() -> inferKindFromBlocks(parsedBlocks)
+            else -> "text"
         }
 
-        val kindRaw = json.optString("kind", "text").lowercase()
-        val kind = if (requestedKind == "auto") kindRaw.takeIf { it in SUPPORTED_KINDS } ?: "text" else requestedKind
-
+        val rawFinish = json.optString("surfaceFinish", "").lowercase()
         val rawStyle = json.optString("visualStyle", WidgetDesign.STYLE_BENTO).lowercase()
-        val resolvedStyle = if (requestedStyle in WidgetDesign.VISUAL_STYLES) {
-            requestedStyle
-        } else {
-            rawStyle.takeIf { it in WidgetDesign.VISUAL_STYLES } ?: WidgetDesign.STYLE_BENTO
+        val resolvedFinish = when {
+            requestedFinish in WidgetDesign.SURFACE_FINISHES -> requestedFinish
+            rawFinish in WidgetDesign.SURFACE_FINISHES -> rawFinish
+            rawStyle in WidgetDesign.VISUAL_STYLES -> WidgetDesign.finishForVisualStyle(rawStyle)
+            else -> WidgetDesign.FINISH_LAYERED
         }
+        val resolvedStyle = if (rawStyle in WidgetDesign.VISUAL_STYLES) rawStyle else WidgetDesign.visualStyleForFinish(resolvedFinish)
+
+        val rawLayout = json.optString("layoutMode", "").lowercase()
+        val resolvedLayout = when {
+            requestedLayout in WidgetDesign.LAYOUT_MODES -> requestedLayout
+            rawLayout in WidgetDesign.LAYOUT_MODES -> rawLayout
+            parsedBlocks.size >= 2 -> WidgetDesign.LAYOUT_SPLIT_HERO
+            else -> WidgetDesign.LAYOUT_EDITORIAL
+        }
+
         val rawOpenMode = WidgetDesign.sanitizeOpenMode(json.optString("openMode", WidgetDesign.OPEN_AUTO))
         val resolvedOpenMode = if (openModeHint != WidgetDesign.OPEN_AUTO) openModeHint else rawOpenMode
         val rawLive = json.optString("liveSource", WidgetDesign.LIVE_NONE).lowercase()
-        val pct = json.optInt("progressPercent", 0).coerceIn(0, 100)
-        val target = json.optInt("targetValue", 100).coerceIn(1, 100000)
-        val current = if (json.has("currentValue")) {
-            json.optInt("currentValue", 0).coerceIn(0, 100000)
-        } else {
-            ((pct / 100f) * target).toInt()
+        val target = (gaugeBlock?.target ?: json.optInt("targetValue", 100)).coerceIn(1, 100000)
+        val pctRaw = json.optInt("progressPercent", 0).coerceIn(0, 100)
+        val current = when {
+            gaugeBlock != null -> gaugeBlock.current.coerceIn(0, target)
+            json.has("currentValue") -> json.optInt("currentValue", 0).coerceIn(0, 100000)
+            else -> ((pctRaw / 100f) * target).toInt()
         }
-        val step = json.optInt("stepSize", if (target <= 20) 1 else 10).coerceIn(1, 1000)
+        val pct = if (pctRaw > 0) pctRaw else ((current * 100f) / target).toInt().coerceIn(0, 100)
+        val step = (gaugeBlock?.step ?: json.optInt("stepSize", if (target <= 20) 1 else 10)).coerceIn(1, 1000)
 
         return WidgetDesign(
             url = if (WidgetDesign.isSafeTargetUri(cleanUrl)) cleanUrl else "",
             openMode = resolvedOpenMode,
             targetPackage = targetPackageHint,
             targetAppName = targetAppNameHint,
+            targetActivity = targetActivityHint,
+            targetShortcutLabel = targetShortcutLabelHint,
             title = json.optString("title", metadata.title).ifBlank { metadata.title }.take(46),
             subtitle = json.optString("subtitle", metadata.description).take(96),
             buttonLabel = json.optString("buttonLabel", "Open").ifBlank { "Open" }.take(18),
@@ -505,6 +619,8 @@ object GeminiClient {
             accentColor = validHex(json.optString("accentColor"), "#A5D0BC"),
             colorMode = colorMode,
             visualStyle = resolvedStyle,
+            layoutMode = resolvedLayout,
+            surfaceFinish = resolvedFinish,
             sizePreset = sizePreset,
             kind = kind,
             eyebrow = json.optString("eyebrow").take(28),
@@ -515,8 +631,12 @@ object GeminiClient {
             targetValue = target,
             stepSize = step,
             liveSource = if (rawLive in WidgetDesign.LIVE_SOURCES) rawLive else WidgetDesign.LIVE_NONE,
+            liveCity = json.optString("liveCity", "London").ifBlank { "London" }.take(48),
             items = items,
+            checkedItems = checkedItems,
+            sparkline = sparkBlock?.points.orEmpty(),
             actions = actions,
+            blocks = parsedBlocks,
             customProps = WidgetDesign.sanitizeCustomPropsJson(json.optJSONArray("customProps")),
             designNotes = json.optString("designNotes").take(160),
             createdByAi = true

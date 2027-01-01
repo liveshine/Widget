@@ -79,27 +79,34 @@ class WidgetDesignTest {
     }
 
     @Test
-    fun bentoFieldsRoundTripThroughJson() {
+    fun blueprintBlocksAndDotMatrixRoundTripThroughJson() {
         val original = WidgetDesign(
-            title = "London",
-            subtitle = "Live",
-            kind = "metric",
-            visualStyle = WidgetDesign.STYLE_GLASS,
+            title = "Rajasthan History",
+            subtitle = "Lectures",
+            kind = "media",
+            layoutMode = WidgetDesign.LAYOUT_SPLIT_HERO,
+            surfaceFinish = WidgetDesign.FINISH_DOT_MATRIX,
+            visualStyle = WidgetDesign.STYLE_BOLD,
             liveSource = WidgetDesign.LIVE_WEATHER,
-            liveCity = "Tokyo",
+            liveCity = "Jaipur",
             sparkline = listOf(14, 15, 18),
-            currentValue = 5,
-            targetValue = 8,
-            stepSize = 1
+            blocks = listOf(
+                WidgetBlock(id = "playlist", type = WidgetBlock.MEDIA_CARD, label = "Rajasthan History", subtitle = "Playlist", badge = "PLAYLIST"),
+                WidgetBlock(id = "meter", type = WidgetBlock.BAR_METER, label = "Lectures", current = 3, target = 16, step = 1, unit = "lec", segments = 8),
+                WidgetBlock(id = "deck", type = WidgetBlock.FLASHCARD, label = "Dates", entries = listOf("1576 · Haldighati", "1949 · Merger"), activeIndex = 0)
+            )
         )
-        val decoded = WidgetDesign.fromJson(original.toJson())
-        assertEquals(WidgetDesign.STYLE_GLASS, decoded?.visualStyle)
-        assertEquals(WidgetDesign.LIVE_WEATHER, decoded?.liveSource)
-        assertEquals("Tokyo", decoded?.liveCity)
-        assertEquals(listOf(14, 15, 18), decoded?.sparkline)
-        assertEquals(5, decoded?.currentValue)
-        assertEquals(8, decoded?.targetValue)
-        assertEquals(false, decoded?.createdByAi)
+        val decoded = WidgetDesign.fromJson(original.toJson())!!
+        assertEquals(WidgetDesign.LAYOUT_SPLIT_HERO, decoded.layoutMode)
+        assertEquals(WidgetDesign.FINISH_DOT_MATRIX, decoded.surfaceFinish)
+        assertEquals(3, decoded.blocks.size)
+        assertEquals(8, decoded.blocks[1].segments)
+
+        val adjusted = decoded.adjustProgress("meter", 1)
+        assertEquals(4, adjusted.blocks[1].current)
+
+        val cycled = adjusted.cycleFlashcard("deck", -1)
+        assertEquals(1, cycled.blocks[2].activeIndex)
     }
 
     @Test
@@ -118,35 +125,36 @@ class WidgetDesignTest {
     }
 
     @Test
-    fun customPropsRoundTripAndApplyBindings() {
+    fun customPropsStripBoilerplateAndApplyBlockBindings() {
         val original = WidgetDesign(
-            title = "Water",
-            subtitle = "Stay hydrated",
-            kind = "progress",
-            currentValue = 3,
-            targetValue = 8,
-            stepSize = 1,
+            title = "Kyoto Flight",
+            subtitle = "Trip countdown",
+            kind = "calendar",
+            blocks = listOf(
+                WidgetBlock(id = "flight", type = WidgetBlock.COUNTDOWN, eventTitle = "Kyoto Flight", targetDate = "2026-10-12"),
+                WidgetBlock(id = "pack", type = WidgetBlock.CHECKLIST, label = "Carry-on", items = listOf(ChecklistRow("Passport", false)))
+            ),
             customProps = listOf(
                 CustomProperty("showEyebrow", "Show eyebrow", CustomProperty.TYPE_TOGGLE, "true", field = "showEyebrow"),
                 CustomProperty("density", "Spacing", CustomProperty.TYPE_CHOICE, "cozy", listOf("cozy", "compact"), field = "density"),
-                CustomProperty("dailyGoal", "Daily goal", CustomProperty.TYPE_NUMBER, "8", field = "targetValue"),
+                CustomProperty("tripDate", "Departure date", CustomProperty.TYPE_DATE, "2026-10-12", blockId = "flight", propKey = "targetDate"),
+                CustomProperty("packingList", "Packing items", CustomProperty.TYPE_MULTILINE, "Passport\nAdapter", blockId = "pack", propKey = "itemsText"),
                 CustomProperty("accent", "Accent", CustomProperty.TYPE_COLOR, "#7AD9B3", field = "accentColor")
             ),
             createdByAi = true
         )
         val decoded = WidgetDesign.fromJson(original.toJson())!!
-        assertEquals(4, decoded.customProps.size)
-        assertEquals(true, decoded.customPropBool("showEyebrow"))
+        val cleanProps = decoded.effectiveCustomProps()
+        assertTrue(cleanProps.none { it.key == "showEyebrow" || it.key == "density" })
+        assertTrue(cleanProps.any { it.blockId == "flight" && it.propKey == "targetDate" })
 
         val updated = decoded
-            .applyCustomProp("showEyebrow", "false")
-            .applyCustomProp("density", "compact")
-            .applyCustomProp("dailyGoal", "10")
+            .applyCustomProp("tripDate", "2026-11-20")
+            .applyCustomProp("packingList", "Passport\nCamera\nRail pass")
             .applyCustomProp("accent", "#92C5FD")
-        assertEquals(false, updated.customPropBool("showEyebrow"))
-        assertEquals("compact", updated.customPropValue("density"))
-        assertEquals(10, updated.targetValue)
-        assertEquals(30, updated.progressPercent)
+        assertEquals("2026-11-20", updated.blocks[0].targetDate)
+        assertEquals(3, updated.blocks[1].items.size)
+        assertEquals("Rail pass", updated.blocks[1].items[2].text)
         assertEquals("#92C5FD", updated.accentColor)
         assertEquals(WidgetDesign.COLOR_CUSTOM, updated.colorMode)
     }
@@ -188,5 +196,35 @@ class WidgetDesignTest {
         assertEquals("com.spotify.music", decodedApp.targetPackage)
         assertEquals("Spotify", decodedApp.targetAppName)
         assertEquals("Spotify · spotify link", decodedApp.describeTarget())
+    }
+
+    @Test
+    fun inAppScreenAndShortcutFieldsRoundTripSafely() {
+        assertEquals(
+            "com.android.settings.Settings\$WifiSettingsActivity",
+            WidgetDesign.sanitizeActivityName("com.android.settings.Settings\$WifiSettingsActivity")
+        )
+        assertEquals("", WidgetDesign.sanitizeActivityName("bad activity!"))
+
+        val screenWidget = WidgetDesign(
+            title = "Wi-Fi",
+            subtitle = "Settings screen",
+            kind = "actions",
+            url = "",
+            openMode = WidgetDesign.OPEN_APP,
+            targetPackage = "com.android.settings",
+            targetAppName = "Settings",
+            targetActivity = "com.android.settings.Settings\$WifiSettingsActivity",
+            targetShortcutLabel = "Wi-Fi & Internet"
+        )
+        val decoded = WidgetDesign.fromJson(screenWidget.toJson())!!
+        assertEquals("", decoded.url)
+        assertEquals("com.android.settings", decoded.targetPackage)
+        assertEquals(
+            "com.android.settings.Settings\$WifiSettingsActivity",
+            decoded.targetActivity
+        )
+        assertEquals("Wi-Fi & Internet", decoded.targetShortcutLabel)
+        assertEquals("Settings · Wi-Fi & Internet", decoded.describeTarget())
     }
 }

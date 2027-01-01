@@ -66,10 +66,10 @@ test('URL validation blocks unsafe schemes and extracts allowed action URLs', ()
   assert.equal(allowed.has('https://evil.example'), false);
 });
 
-test('sanitizeWidgetDesign clamps progress, strips hallucinated URLs, and honors explicit template', () => {
+test('sanitizeWidgetDesign clamps progress, strips hallucinated URLs, and honors layout & finish hints', () => {
   const result = sanitizeWidgetDesign(
     {
-      kind: 'metric',
+      kind: 'progress',
       title: 'A'.repeat(80),
       progressPercent: 145,
       backgroundColor: '#1E2420',
@@ -78,21 +78,24 @@ test('sanitizeWidgetDesign clamps progress, strips hallucinated URLs, and honors
         { label: 'Allowed', url: 'https://docs.google.com' },
         { label: 'Bad', url: 'https://hallucinated.example' },
       ],
-      items: ['One', 'Two', 'Three', 'Four', 'Five', 'Six'],
+      items: ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven'],
     },
     {
       sourceUrl: 'https://docs.google.com',
       instruction: 'Check https://docs.google.com',
-      requestedKind: 'progress',
+      layoutHint: 'split-hero',
+      finishHint: 'dot-matrix',
       sizePreset: '4x2',
       colorMode: 'ai',
     }
   );
 
   assert.equal(result.kind, 'progress');
+  assert.equal(result.layoutMode, 'split-hero');
+  assert.equal(result.surfaceFinish, 'dot-matrix');
   assert.equal(result.title.length, 46);
   assert.equal(result.progressPercent, 100);
-  assert.equal(result.items.length, 5);
+  assert.equal(result.items.length, 6);
   assert.equal(result.actions.length, 1);
   assert.equal(result.actions[0].label, 'Allowed');
   assert.ok(contrastRatio(result.backgroundColor, result.textColor) >= 4.5);

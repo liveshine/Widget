@@ -45,6 +45,35 @@ object LiveFeedClient {
         }
     }
 
+    private fun patchLiveBlocks(
+        blocks: List<WidgetBlock>,
+        statLabel: String? = null,
+        statValue: String? = null,
+        statCaption: String? = null,
+        sparkPoints: List<Int>? = null,
+        quoteText: String? = null,
+        quoteAuthor: String? = null
+    ): List<WidgetBlock> {
+        if (blocks.isEmpty()) return blocks
+        return blocks.map { blk ->
+            when {
+                blk.type == WidgetBlock.HERO_STAT && statValue != null -> blk.copy(
+                    label = statLabel ?: blk.label,
+                    value = statValue,
+                    caption = statCaption ?: blk.caption
+                )
+                blk.type == WidgetBlock.SPARKLINE && sparkPoints != null && sparkPoints.size >= 2 -> blk.copy(
+                    points = sparkPoints
+                )
+                blk.type == WidgetBlock.QUOTE_NOTE && quoteText != null -> blk.copy(
+                    text = quoteText,
+                    author = quoteAuthor ?: blk.author
+                )
+                else -> blk
+            }
+        }
+    }
+
     private fun fetchWeather(design: WidgetDesign, stamp: String): WidgetDesign {
         val cityQuery = design.liveCity.trim().ifBlank { "London" }
         val encoded = URLEncoder.encode(cityQuery, "UTF-8")
@@ -74,13 +103,17 @@ object LiveFeedClient {
                 }
             }
         }
+        val nextSpark = if (spark.size >= 2) spark else design.sparkline
+        val tempVal = "${temp}°C"
+        val cap = "$condition · ${humidity}% humidity"
         return design.copy(
             eyebrow = "Live weather",
             title = name,
-            metricValue = "${temp}°C",
-            metricLabel = "$condition · ${humidity}% humidity",
+            metricValue = tempVal,
+            metricLabel = cap,
             subtitle = "Updated $stamp · Open-Meteo",
-            sparkline = if (spark.size >= 2) spark else design.sparkline,
+            sparkline = nextSpark,
+            blocks = patchLiveBlocks(design.blocks, statLabel = name, statValue = tempVal, statCaption = cap, sparkPoints = nextSpark),
             lastUpdated = stamp,
             url = "https://open-meteo.com"
         )
@@ -103,13 +136,15 @@ object LiveFeedClient {
         } else {
             listOf(base + 4, base + 3, base + 2, base + 1, base + 1, base, base - 1)
         }
+        val cap = "$sign${String.format(Locale.US, "%.1f", change)}% (24h)"
         return design.copy(
             eyebrow = "Live crypto",
             title = "Bitcoin (BTC)",
             metricValue = formattedPrice,
-            metricLabel = "$sign${String.format(Locale.US, "%.1f", change)}% (24h)",
+            metricLabel = cap,
             subtitle = "Updated $stamp · CoinGecko",
             sparkline = trend,
+            blocks = patchLiveBlocks(design.blocks, statLabel = "BTC / USD", statValue = formattedPrice, statCaption = cap, sparkPoints = trend),
             lastUpdated = stamp,
             url = "https://www.coingecko.com"
         )
@@ -125,6 +160,7 @@ object LiveFeedClient {
             metricValue = formatted,
             metricLabel = "1 Euro in US Dollars",
             subtitle = "Updated $stamp · Frankfurter",
+            blocks = patchLiveBlocks(design.blocks, statLabel = "EUR → USD", statValue = formatted, statCaption = "1 Euro in US Dollars"),
             lastUpdated = stamp,
             url = "https://www.frankfurter.app"
         )
@@ -141,6 +177,7 @@ object LiveFeedClient {
             subtitle = "\"$quote\"",
             metricValue = "",
             metricLabel = "Updated $stamp",
+            blocks = patchLiveBlocks(design.blocks, quoteText = quote, quoteAuthor = author),
             lastUpdated = stamp,
             url = "https://zenquotes.io"
         )

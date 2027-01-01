@@ -16,16 +16,16 @@ import { TopBar, type ActiveTab } from './components/TopBar';
 import { AndroidAppPreview } from './components/AndroidAppPreview';
 import { AndroidExportView } from './components/AndroidExportView';
 
-const STORAGE_KEY = 'widget_studio_m3_library_v2';
+const STORAGE_KEY = 'widget_studio_m3_library_v4';
 const THEME_KEY = 'widget_studio_m3_theme_v1';
 const FALLBACK_SAGE_SEED = '#3B6352';
 
 function loadLibrary(): WidgetDesign[] {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return SEED_WIDGETS;
+    if (raw === null) return SEED_WIDGETS;
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) {
+    if (Array.isArray(parsed)) {
       return parsed.map((item) => sanitizeWidgetDesign(item));
     }
   } catch {
@@ -154,6 +154,14 @@ export default function App() {
       checkedItems: [...(item.checkedItems ?? [])],
       sparkline: [...(item.sparkline ?? [])],
       actions: item.actions.map((a) => ({ ...a })),
+      blocks: (item.blocks ?? []).map((b) => ({
+        ...b,
+        days: b.days?.map((d) => ({ ...d })),
+        items: b.items?.map((r) => ({ ...r })),
+        points: b.points ? [...b.points] : undefined,
+        entries: b.entries ? [...b.entries] : undefined,
+        tiles: b.tiles?.map((t) => ({ ...t })),
+      })),
       customProps: (item.customProps ?? []).map((p) => ({
         ...p,
         ...(p.options ? { options: [...p.options] } : {}),
@@ -166,14 +174,25 @@ export default function App() {
   };
 
   const handleDelete = (id: string) => {
-    setLibrary((prev) => prev.filter((item) => item.id !== id));
+    setLibrary((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      if (activeDesign.id === id && next.length > 0) {
+        setActiveDesign(next[0]);
+      }
+      return next;
+    });
     notify('Removed widget from library');
+  };
+
+  const handleClearLibrary = () => {
+    setLibrary([]);
+    notify('Cleared all widgets from library');
   };
 
   const handleRestoreExamples = () => {
     setLibrary(SEED_WIDGETS);
     setActiveDesign(SEED_WIDGETS[0]);
-    notify('Restored 4 example widgets');
+    notify('Loaded 5 AI-generated test widgets');
   };
 
   const handleDownloadZip = async () => {
@@ -216,6 +235,7 @@ export default function App() {
             onSelectFromLibrary={(design) => setActiveDesign(design)}
             onDuplicateWidget={handleDuplicateWidget}
             onDeleteFromLibrary={handleDelete}
+            onClearLibrary={handleClearLibrary}
             onRestoreExamples={handleRestoreExamples}
             onGenerated={handleGenerated}
             onOpenRepoFiles={() => setActiveTab('export')}

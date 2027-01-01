@@ -12,11 +12,13 @@ import {
   isSafeWebUrl,
   normalizeTargetUri,
   sanitizeOpenMode,
+  sanitizeTargetActivity,
   sanitizeTargetPackage,
   SUPPORTED_KINDS,
   type ColorMode,
+  type LayoutMode,
   type LinkMetadata,
-  type TemplateHint,
+  type SurfaceFinish,
   type VisualStyle,
   type WidgetSize,
 } from './src/utils/widgetSchema.ts';
@@ -38,13 +40,65 @@ function getAiClient(): GoogleGenAI {
   });
 }
 
+const VALID_LAYOUT_IDS: LayoutMode[] = [
+  'editorial-stack',
+  'split-hero',
+  'bento-mosaic',
+  'poster-card',
+  'compact-bar',
+];
+
+const VALID_FINISH_IDS: SurfaceFinish[] = [
+  'layered-bento',
+  'frosted-glass',
+  'obsidian-bold',
+  'dot-matrix',
+  'editorial-paper',
+  'matte-tonal',
+];
+
+const BLOCK_TYPE_IDS = [
+  'hero_stat',
+  'countdown',
+  'ring_gauge',
+  'bar_meter',
+  'streak_dots',
+  'checklist',
+  'sparkline',
+  'live_clock',
+  'flashcard',
+  'action_tiles',
+  'media_card',
+  'quote_note',
+];
+
 const WIDGET_RESPONSE_SCHEMA = {
   type: 'object',
   properties: {
     kind: {
       type: 'string',
       enum: SUPPORTED_KINDS,
-      description: 'The single best Material 3 widget template.',
+      description: 'Primary semantic fallback category matching the top block.',
+    },
+    layoutMode: {
+      type: 'string',
+      enum: VALID_LAYOUT_IDS,
+      description: 'Distinct structural arrangement for composing blocks.',
+    },
+    surfaceFinish: {
+      type: 'string',
+      enum: VALID_FINISH_IDS,
+      description: 'Tactile Material surface treatment.',
+    },
+    visualStyle: {
+      type: 'string',
+      enum: ['bento', 'glass', 'bold', 'minimal'],
+      description: 'Legacy visual style pairing matching surfaceFinish.',
+    },
+    openMode: {
+      type: 'string',
+      enum: ['auto', 'browser', 'app'],
+      description: 'How tapping the widget opens its link or app: "browser" forces web URLs into default browser, "app" opens inside an installed app, "auto" lets Android decide.',
     },
     eyebrow: {
       type: 'string',
@@ -60,47 +114,41 @@ const WIDGET_RESPONSE_SCHEMA = {
     },
     metricValue: {
       type: 'string',
-      description: 'For metric widgets: crisp value with unit (e.g. "24.8 km"). Otherwise empty.',
+      description: 'Short summary value when helpful (e.g. "24°C", "5/8", "18d left"). Otherwise empty.',
     },
     metricLabel: {
       type: 'string',
-      description: 'Short descriptor paired with metricValue or progressPercent (max 42 chars).',
+      description: 'Short descriptor paired with metricValue (max 42 chars).',
     },
     progressPercent: {
       type: 'integer',
-      description: '0-100 integer for progress widgets; 0 otherwise.',
+      description: '0-100 integer if gauge/checklist progress exists; 0 otherwise.',
     },
     currentValue: {
       type: 'integer',
-      description: 'Current numeric count for interactive progress ring widgets (e.g. 5 for 5/8).',
+      description: 'Current numeric count for ring_gauge / bar_meter widgets.',
     },
     targetValue: {
       type: 'integer',
-      description: 'Target goal count for interactive progress ring widgets (e.g. 8 for 5/8, or 100 for %).',
+      description: 'Target goal count for ring_gauge / bar_meter widgets.',
     },
     stepSize: {
       type: 'integer',
-      description: 'Step increment for −/+ buttons (e.g. 1 for small habits, 5 or 10 for percentages).',
-    },
-    visualStyle: {
-      type: 'string',
-      enum: ['bento', 'glass', 'bold', 'minimal'],
-      description: 'Visual card treatment. Prefer bento for clean layered cards, glass for live weather/metrics, bold for shortcuts.',
+      description: 'Step increment for -/+ buttons (e.g. 1 for habits, 20 for pages).',
     },
     liveSource: {
       type: 'string',
       enum: ['none', 'weather', 'crypto', 'fx', 'quote'],
       description: 'Live no-key public feed when user asks for weather, BTC crypto, EUR/USD exchange rate, or daily quote. Otherwise none.',
     },
-    openMode: {
+    liveCity: {
       type: 'string',
-      enum: ['auto', 'browser', 'app'],
-      description: 'How tapping the widget opens its link: "browser" forces web URLs into default browser, "app" opens inside an installed app, "auto" lets Android decide.',
+      description: 'City name when liveSource is weather (e.g. "Kyoto", "London").',
     },
     items: {
       type: 'array',
       items: { type: 'string' },
-      description: 'Up to 5 concise items from user input for list/calendar templates.',
+      description: 'Mirror checklist strings when a checklist block is included.',
     },
     actions: {
       type: 'array',
@@ -112,15 +160,15 @@ const WIDGET_RESPONSE_SCHEMA = {
         },
         required: ['label', 'url'],
       },
-      description: 'Up to 4 quick-link Bento tiles using ONLY the exact allowed URLs.',
+      description: 'Quick-link Bento tiles using ONLY the exact allowed URLs.',
     },
     buttonLabel: {
       type: 'string',
-      description: 'Clear verb label for primary action button (max 16 chars, e.g. "Resume", "Open").',
+      description: 'Clear verb label for primary action (max 16 chars, e.g. "Resume", "Open").',
     },
     backgroundColor: {
       type: 'string',
-      description: 'Rich, tasteful Material 3 tonal surface hex (#RRGGBB). Avoid harsh neon or pure #000000.',
+      description: 'Rich, tasteful surface hex (#RRGGBB). Avoid generic dark slate repeats — vary warmth, ink, sage, paper cream, plum, or espresso based on subject.',
     },
     textColor: {
       type: 'string',
@@ -134,16 +182,97 @@ const WIDGET_RESPONSE_SCHEMA = {
       type: 'string',
       description: 'Use the provided preview image URL verbatim or empty string. Never invent URLs.',
     },
-    customProps: {
+    blocks: {
       type: 'array',
-      description: '4 to 8 tailored customization controls so the user can edit this widget later in Library without calling AI again.',
+      description: '1 to 3 bespoke composable WidgetBlock units forming this unique widget.',
       items: {
         type: 'object',
         properties: {
-          key: { type: 'string', description: 'Unique short camelCase key (e.g. "dailyGoal", "showEyebrow", "density", "accentColor").' },
-          label: { type: 'string', description: 'Friendly human label shown in Library editor (max 28 chars).' },
-          type: { type: 'string', enum: ['text', 'number', 'toggle', 'choice', 'color'], description: 'Control type.' },
-          value: { type: 'string', description: 'Initial value encoded as string ("true"/"false" for toggle, #RRGGBB for color, digits for number).' },
+          id: { type: 'string', description: 'Short snake_case unique block ID (e.g. "trip_countdown", "water_ring", "pack_list").' },
+          type: { type: 'string', enum: BLOCK_TYPE_IDS, description: 'Block primitive type.' },
+          label: { type: 'string', description: 'Block heading or descriptor (max 48 chars).' },
+          value: { type: 'string', description: 'hero_stat value string (max 20 chars).' },
+          caption: { type: 'string', description: 'hero_stat secondary caption (max 64 chars).' },
+          trend: { type: 'string', enum: ['up', 'down', 'flat'], description: 'hero_stat trend direction.' },
+          eventTitle: { type: 'string', description: 'countdown event headline (max 56 chars).' },
+          targetDate: { type: 'string', description: 'countdown YYYY-MM-DD future date.' },
+          note: { type: 'string', description: 'countdown short flight/location note (max 64 chars).' },
+          current: { type: 'integer', description: 'ring_gauge / bar_meter starting count.' },
+          target: { type: 'integer', description: 'ring_gauge / bar_meter target count.' },
+          step: { type: 'integer', description: 'ring_gauge / bar_meter +/- increment.' },
+          unit: { type: 'string', description: 'ring_gauge / bar_meter unit label (e.g. "glasses", "pages").' },
+          segments: { type: 'integer', description: 'bar_meter visual segment count (4-10, 0 for smooth bar).' },
+          days: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                label: { type: 'string' },
+                done: { type: 'boolean' },
+              },
+              required: ['label', 'done'],
+            },
+            description: 'streak_dots 5-7 day dots.',
+          },
+          items: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                text: { type: 'string' },
+                done: { type: 'boolean' },
+              },
+              required: ['text', 'done'],
+            },
+            description: 'checklist 2-5 actionable checkable items.',
+          },
+          points: {
+            type: 'array',
+            items: { type: 'integer' },
+            description: 'sparkline 5-8 integer trend points.',
+          },
+          cityLabel: { type: 'string', description: 'live_clock city/zone name (e.g. "Tokyo").' },
+          offsetMinutes: { type: 'integer', description: 'live_clock UTC offset in minutes (e.g. 540 for Tokyo, -420 for SF, 0 for local).' },
+          badgeText: { type: 'string', description: 'live_clock status pill (e.g. "Deep work").' },
+          entries: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'flashcard 3-6 concise entries/cards to cycle through on tap.',
+          },
+          activeIndex: { type: 'integer', description: 'flashcard starting index (usually 0).' },
+          ctaLabel: { type: 'string', description: 'flashcard cycle button label (e.g. "Next phrase").' },
+          tiles: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                label: { type: 'string' },
+                url: { type: 'string' },
+                targetPackage: { type: 'string' },
+                targetActivity: { type: 'string' },
+              },
+              required: ['label', 'url'],
+            },
+            description: 'action_tiles 1-4 quick-launch pills using exact allowed URLs or targetPackage/targetActivity.',
+          },
+          subtitle: { type: 'string', description: 'media_card subtitle/artist (max 96 chars).' },
+          badge: { type: 'string', description: 'media_card status chip (max 24 chars).' },
+          text: { type: 'string', description: 'quote_note body copy (max 180 chars).' },
+          author: { type: 'string', description: 'quote_note footer or author (max 48 chars).' },
+        },
+        required: ['id', 'type'],
+      },
+    },
+    customProps: {
+      type: 'array',
+      description: '3 to 6 strictly widget-specific customization entries bound to real block fields (NEVER generic showEyebrow/showSubtitle/density boilerplate).',
+      items: {
+        type: 'object',
+        properties: {
+          key: { type: 'string', description: 'Unique camelCase key specific to this widget (e.g. "tripDate", "packingList", "vocabDeck").' },
+          label: { type: 'string', description: 'Friendly specific label shown in Library editor (max 36 chars).' },
+          type: { type: 'string', enum: ['text', 'multiline', 'date', 'number', 'toggle', 'choice', 'color'], description: 'Input control type.' },
+          value: { type: 'string', description: 'Initial value (YYYY-MM-DD for date, newline-separated for multiline, digits for number).' },
           options: {
             type: 'array',
             items: { type: 'string' },
@@ -151,19 +280,29 @@ const WIDGET_RESPONSE_SCHEMA = {
           },
           field: {
             type: 'string',
-            description: 'Live binding target if mapped: title, subtitle, eyebrow, buttonLabel, metricValue, metricLabel, backgroundColor, textColor, accentColor, visualStyle, cornerStyle, sizePreset, liveCity, currentValue, targetValue, stepSize, showEyebrow, showSubtitle, density, openMode, url, or empty string.',
+            description: 'Widget-level binding target (liveCity, url, openMode, buttonLabel, title, subtitle) when not bound to a block; otherwise empty string.',
+          },
+          blockId: {
+            type: 'string',
+            description: 'Exact matching id from blocks[] when editing a specific block field; empty string otherwise.',
+          },
+          propKey: {
+            type: 'string',
+            description: 'Exact block property key when blockId is set: eventTitle, targetDate, note, target, current, step, unit, label, value, caption, text, author, subtitle, badge, ctaLabel, cityLabel, offsetMinutes, badgeText, dayLabelsText, itemsText, entriesText, tilesText; empty string otherwise.',
           },
         },
-        required: ['key', 'label', 'type', 'value', 'options', 'field'],
+        required: ['key', 'label', 'type', 'value', 'options', 'field', 'blockId', 'propKey'],
       },
     },
     designNotes: {
       type: 'string',
-      description: 'One concise sentence explaining the layout and tweak option (max 140 chars).',
+      description: 'One concise sentence explaining what blocks make this widget special (max 140 chars).',
     },
   },
   required: [
     'kind',
+    'layoutMode',
+    'surfaceFinish',
     'visualStyle',
     'openMode',
     'eyebrow',
@@ -176,6 +315,7 @@ const WIDGET_RESPONSE_SCHEMA = {
     'targetValue',
     'stepSize',
     'liveSource',
+    'liveCity',
     'items',
     'actions',
     'buttonLabel',
@@ -183,27 +323,78 @@ const WIDGET_RESPONSE_SCHEMA = {
     'textColor',
     'accentColor',
     'imageUrl',
+    'blocks',
     'customProps',
     'designNotes',
   ],
 };
 
-const SYSTEM_INSTRUCTION = `You are a senior Android Material 3 and Jetpack Glance widget designer.
-Design crisp, layered Bento, interactive, and customizable Android 15 home-screen widgets.
+const SYSTEM_INSTRUCTION = `You are a bespoke Android 15 Material 3 widget architect.
+Instead of forcing requests into cookie-cutter templates, compose each widget from 1 to 3 distinct interactive blocks arranged in the layoutMode and rendered in the surfaceFinish that best fits the user's idea.
 
-Design & Aesthetic Principles:
-- When a user supplies a destination link or installed app, set a crisp, useful widget (often "media", "image", "text", or "actions" if it is a playlist/link launcher, or whichever template matches their style request) so tapping the widget opens that exact link/app cleanly.
-- Prefer the interactive templates when building trackers, checklists, clocks, calendars, live feeds, or shortcut grids.
-- Respect openMode: "browser" forces https/http links (like m.youtube.com playlists) into the phone's default web browser; "app" opens inside the selected installed phone app; "auto" lets Android choose.
-- Modular editable design: populate eyebrow, title, subtitle, buttonLabel, visualStyle, currentValue, targetValue, stepSize, liveSource, metricValue, metricLabel, and items cleanly so the user can tweak them manually without calling AI again.
-- ALWAYS populate customProps with 4 to 8 thoughtful, widget-specific controls (include showEyebrow toggle, showSubtitle toggle, density choice ["cozy","compact"], accentColor color, plus widget-specific controls bound to field like targetValue, stepSize, liveCity, metricValue, metricLabel, buttonLabel, visualStyle, cornerStyle, or openMode) so users can customize everything later in Library with zero AI calls.
-- Pick visualStyle deliberately: "bento" for habits/checklists/calendar, "glass" for weather/live feeds/media, "bold" for high-contrast shortcut hubs/playlists, "minimal" for quiet typography.
-- Never fabricate live data, fake times, fake metrics, or made-up URLs. If the user asks for live weather, BTC/crypto, EUR/USD, or daily quote, set liveSource accordingly ("weather", "crypto", "fx", "quote").
-- For clock widgets: leave time blank in text fields (the device renders live clock).
-- For progress/habit widgets: set realistic currentValue, targetValue, stepSize (e.g. 5, 8, 1 for hydration), and matching progressPercent.
-- For actions: copy URLs EXACTLY from the provided Source URL or URLs inside the user prompt. Never invent URLs.
-- Guarantee WCAG AA contrast: textColor >= 4.5:1 against backgroundColor, accentColor >= 3.0:1 against backgroundColor.
-- Use natural human casing (Sentence case or Title Case) — avoid ALL CAPS labels.`;
+Available Block Types (compose 1–3 synergistic blocks in blocks[]):
+- "countdown": live date countdown (eventTitle, targetDate "YYYY-MM-DD", note) — great with checklist or quote_note.
+- "ring_gauge": circular tap-interactive counter with -/+ controls (label, current, target, step, unit).
+- "bar_meter": segmented or smooth horizontal meter with -/+ controls (label, current, target, step, unit, segments).
+- "streak_dots": tappable 5–7 day habit dot strip (label, days: [{label, done}]).
+- "checklist": interactive home-screen checkable rows (label, items: [{text, done}]).
+- "flashcard": interactive tap-to-cycle card deck (label, entries: string[], activeIndex: 0, ctaLabel).
+- "live_clock": real ticking clock with timezone offset (cityLabel, offsetMinutes, badgeText) — include 2 live_clock blocks for world/dual-timezone clocks!
+- "hero_stat": bold focal readout (label, value, caption, trend: up|down|flat) — pair with sparkline for weather/crypto/metrics.
+- "sparkline": compact numeric curve (label, points: 5–8 ints).
+- "action_tiles": 1–4 quick-launch shortcut pills (label, tiles: [{label, url}] copied verbatim from allowed URLs).
+- "media_card": artwork/poster focus card for playlists, links, or installed app shortcuts (label, subtitle, badge).
+- "quote_note": editorial quote, rule, or study note (text, author).
+
+Layout & Surface Diversity (NEVER repeat the same dark green look):
+- layoutMode:
+  * "editorial-stack" — calm vertical flow (countdown + packing checklist, reading quote + meter)
+  * "split-hero" — left hero stat/clock/countdown, right companion block (sparkline, 2nd clock, bar meter)
+  * "bento-mosaic" — playful side-by-side interactive pods (ring_gauge + streak_dots, tiles + stat)
+  * "poster-card" — expressive hero artwork or flashcard stage + concise kicker
+  * "compact-bar" — sleek glanceable single-band shortcut or bar meter
+- surfaceFinish:
+  * "editorial-paper" — warm ivory/cream paper card (#F5EFE6 or #FBF7F0 with deep espresso ink #1E1B16) for reading, journals, trips
+  * "frosted-glass" — translucent sky/midnight glaze for live weather, playlists, ambient dashboards
+  * "obsidian-bold" — high-contrast ink & vivid neon/lavender/amber accent for flashcards, launch pads, night focus
+  * "dot-matrix" — Nothing OS inspired tactile perforation dot-matrix surface: deep obsidian (#111113, text #F5F5F4) or clean daylight chalk (#F2F2F0, text #121214) paired with signal red (#D71921) or bright focal accent, monospace uppercase kicker, and segmented counters
+  * "layered-bento" — elevated tactile Material tones with soft nested pods
+  * "matte-tonal" — ultra-calm monochrome stone/sage/indigo M3 surface
+
+Playlist & Link Launcher Rules:
+- For video/audio playlists, articles, or websites (e.g. YouTube playlists), use ONLY the real provided Page title, Page description, and Preview image URL inside a "media_card" (label, subtitle, badge like "PLAYLIST") paired with an "action_tiles" direct launcher (e.g. label "Open Playlist", url copied verbatim from Source URL, openMode: "browser").
+- NEVER invent fake lecture counts (e.g. "6/30 lectures"), fake watch progress, or fake chapter checklists unless the user explicitly provides those numbers.
+
+Strict Zero-Hallucination & Grounding Rules:
+- NEVER invent fake device telemetry or fake static status in hero_stat (e.g. NEVER output "Connected", "Home 5GHz Wi-Fi active", "85% battery", or "3 unread"). App/Settings launcher widgets must use "action_tiles" or "media_card" ONLY — NEVER fake hero_stat blocks.
+- For dual/world timezone clocks, use strictly "live_clock" blocks (e.g. 2 live_clock blocks). Do NOT staple unrelated habit counters, focus meters, or stats onto a clock widget.
+- NEVER invent fake exam dates, test center names, or trivia flashcards when the user did not supply them.
+- Keep copy direct, real, and useful — no filler buzzwords or nonsensical paired blocks.
+
+STRICT Widget-Specific Customization Rules (customProps[]):
+- Generate 2 to 6 customProps tailored EXCLUSIVELY to THIS widget's content and blocks so users edit the real entries without calling AI again.
+- NEVER output generic boilerplate like showEyebrow, showSubtitle, density, cornerStyle, or visualStyle.
+- ALWAYS bind block-specific controls using blockId (matching blocks[i].id) and propKey:
+  * countdown -> eventTitle (text), targetDate (type "date", YYYY-MM-DD), note (text)
+  * checklist -> itemsText (type "multiline", newline-separated items)
+  * flashcard -> entriesText (type "multiline", newline-separated cards), ctaLabel (text)
+  * ring_gauge / bar_meter -> target (number), step (number), unit (text)
+  * streak_dots -> dayLabelsText (text, comma-separated labels like "M, T, W, T, F, S, S")
+  * live_clock -> cityLabel (text), offsetMinutes (number), badgeText (text)
+  * hero_stat (weather) -> liveCity (field: "liveCity", type "text") and caption (propKey: "caption")
+  * hero_stat (manual) -> value (text), caption (text)
+  * quote_note -> text (multiline), author (text)
+  * media_card -> label (text), subtitle (text)
+  * action_tiles -> tilesText (multiline "Label | URL" per line)
+
+Safety & Accuracy Rules:
+- Respect openMode: "browser" forces https/http links (like YouTube playlists) into default browser; "app" opens inside installed app/deep link; "auto" lets Android decide.
+- Live sources: set liveSource ("weather", "crypto", "fx", "quote") + liveCity only if the user explicitly wants live updating feeds.
+- For live_clock, NEVER hardcode fake time numbers inside text fields.
+- Action/tile URLs MUST come verbatim from the provided Source URL or URLs in the user prompt. NEVER invent content://, file://, or intent: URLs; if an action tile triggers the widget's configured installed app/screen, leave its url empty "".
+- Countdown targetDate MUST be strictly after Today's date (YYYY-MM-DD).
+- Ensure WCAG AA contrast: textColor >= 4.5:1 and accentColor >= 3.0:1 vs backgroundColor.
+- Use natural Sentence or Title Case.`;
 
 function isPrivateOrBlockedIp(ip: string): boolean {
   const normalized = ip.toLowerCase();
@@ -288,8 +479,54 @@ function extractTitle(html: string): string {
   return decodeHtmlEntities(match[1].replace(/<[^>]+>/g, ''));
 }
 
+async function tryYoutubeOEmbed(parsedUrl: URL, originalUrl: string): Promise<LinkMetadata | null> {
+  const host = parsedUrl.hostname.toLowerCase();
+  const isYoutube =
+    host === 'youtube.com' ||
+    host.endsWith('.youtube.com') ||
+    host === 'youtu.be';
+  if (!isYoutube) return null;
+
+  const canonical = new URL(parsedUrl.toString());
+  if (canonical.hostname.toLowerCase() === 'm.youtube.com') {
+    canonical.hostname = 'www.youtube.com';
+  }
+  const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(canonical.toString())}&format=json`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const res = await fetch(oembedUrl, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      title?: unknown;
+      author_name?: unknown;
+      thumbnail_url?: unknown;
+    };
+    const title = typeof data.title === 'string' ? decodeHtmlEntities(data.title).slice(0, 100) : '';
+    const author = typeof data.author_name === 'string' ? decodeHtmlEntities(data.author_name) : '';
+    const rawThumb = typeof data.thumbnail_url === 'string' ? data.thumbnail_url.trim() : '';
+    const imageUrl = rawThumb && isSafeWebUrl(rawThumb) ? rawThumb : '';
+    if (!title && !imageUrl) return null;
+    return {
+      url: originalUrl,
+      title: title || 'YouTube Playlist',
+      description: author ? `By ${author}`.slice(0, 220) : 'YouTube playlist',
+      imageUrl,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function safeFetchMetadata(rawUrl: string): Promise<LinkMetadata> {
   let currentUrl = await assertPublicHttpUrl(rawUrl);
+  const ytMeta = await tryYoutubeOEmbed(currentUrl, rawUrl);
+  if (ytMeta) return ytMeta;
   let redirects = 0;
 
   while (redirects < 4) {
@@ -387,7 +624,7 @@ const ALLOWED_MODELS = new Set(['gemini-helium', 'gemini-3.5-flash-lite']);
 const ALLOWED_EFFORTS = new Set(['minimal', 'low', 'medium', 'high']);
 
 function resolveModel(raw: unknown): string {
-  return typeof raw === 'string' && ALLOWED_MODELS.has(raw) ? raw : 'gemini-helium';
+  return typeof raw === 'string' && ALLOWED_MODELS.has(raw) ? raw : 'gemini-3.5-flash-lite';
 }
 
 function wmoCondition(code: number): string {
@@ -574,9 +811,16 @@ app.post('/api/generate-widget', async (req: Request, res: Response) => {
   const rawInputUrl = typeof body.url === 'string' ? body.url.trim() : '';
   const rawUrl = rawInputUrl ? normalizeTargetUri(rawInputUrl) : '';
   const instruction = typeof body.instruction === 'string' ? body.instruction.trim().slice(0, 700) : '';
-  const templateHint = (
-    typeof body.templateHint === 'string' ? body.templateHint.trim().toLowerCase() : 'auto'
-  ) as TemplateHint;
+  const layoutHint = (
+    typeof body.layoutHint === 'string' && VALID_LAYOUT_IDS.includes(body.layoutHint.trim().toLowerCase() as LayoutMode)
+      ? body.layoutHint.trim().toLowerCase()
+      : 'auto'
+  ) as LayoutMode | 'auto';
+  const finishHint = (
+    typeof body.finishHint === 'string' && VALID_FINISH_IDS.includes(body.finishHint.trim().toLowerCase() as SurfaceFinish)
+      ? body.finishHint.trim().toLowerCase()
+      : 'auto'
+  ) as SurfaceFinish | 'auto';
   const sizePreset = (
     ['2x1', '2x2', '4x2', '4x3'].includes(body.sizePreset) ? body.sizePreset : '4x2'
   ) as WidgetSize;
@@ -589,6 +833,9 @@ app.post('/api/generate-widget', async (req: Request, res: Response) => {
   const targetPackage = sanitizeTargetPackage(body.targetPackage);
   const targetAppName =
     typeof body.targetAppName === 'string' ? body.targetAppName.trim().slice(0, 48) : '';
+  const targetActivity = sanitizeTargetActivity(body.targetActivity);
+  const targetShortcutLabel =
+    typeof body.targetShortcutLabel === 'string' ? body.targetShortcutLabel.trim().slice(0, 48) : '';
   const colorMode = (
     ['dynamic', 'ai', 'custom'].includes(body.colorMode) ? body.colorMode : 'dynamic'
   ) as ColorMode;
@@ -603,14 +850,17 @@ app.post('/api/generate-widget', async (req: Request, res: Response) => {
     res.status(400).json({ error: 'Enter a valid web link (https://…) or app deep link.' });
     return;
   }
-  if (!instruction && !rawUrl && !targetPackage) {
+  if (!instruction && !rawUrl && !targetPackage && !targetActivity) {
     res.status(400).json({ error: 'Describe the widget you want, paste a link, or choose an app.' });
     return;
   }
 
   let metadata: LinkMetadata = {
     url: rawUrl,
-    title: typeof providedMeta?.title === 'string' ? providedMeta.title.slice(0, 100) : targetAppName || '',
+    title:
+      typeof providedMeta?.title === 'string'
+        ? providedMeta.title.slice(0, 100)
+        : targetShortcutLabel || targetAppName || '',
     description: typeof providedMeta?.description === 'string' ? providedMeta.description.slice(0, 220) : '',
     imageUrl:
       typeof providedMeta?.imageUrl === 'string' && isSafeWebUrl(providedMeta.imageUrl)
@@ -629,42 +879,63 @@ app.post('/api/generate-widget', async (req: Request, res: Response) => {
       }
     }
   } else if (rawUrl && !metadata.title) {
-    metadata.title = targetAppName || rawUrl.split(':')[0] || 'App shortcut';
+    metadata.title = targetShortcutLabel || targetAppName || rawUrl.split(':')[0] || 'App shortcut';
   }
 
+  const todayIso = new Date().toISOString().slice(0, 10);
   const prompt = [
-    `Requested template: ${templateHint} (${templateHint === 'auto' ? 'choose the best fit' : 'use this exact template'})`,
-    `Requested visual style: ${requestedStyle ?? 'auto (choose best fit)'}`,
+    `Today's date (YYYY-MM-DD): ${todayIso}`,
+    `Layout hint: ${layoutHint} (${layoutHint === 'auto' ? 'choose the freshest arrangement' : 'use this exact layoutMode'})`,
+    `Surface finish hint: ${finishHint} (${finishHint === 'auto' ? 'choose the finish that matches mood' : 'use this exact surfaceFinish'})`,
     `Target Android widget size: ${sizePreset} grid cells`,
     `Color mode: ${colorMode} (system theme is ${darkTheme ? 'dark' : 'light'}, wallpaper seed ${seedColor})`,
     `Source URL / deep link: ${metadata.url || '(none — app or standalone widget)'}`,
-    `Requested open mode: ${requestedOpenMode ?? (targetPackage ? 'app' : 'auto')}`,
-    `Target installed app: ${targetAppName || targetPackage || '(default / any)'}`,
+    `Requested open mode: ${requestedOpenMode ?? (targetPackage || targetActivity ? 'app' : 'auto')}`,
+    `Target installed app: ${targetAppName || targetPackage || '(none)'}`,
+    `Target in-app screen: ${targetShortcutLabel || targetActivity || '(default)'}`,
     `Page title: ${metadata.title || '(none)'}`,
     `Page description: ${metadata.description || '(none)'}`,
     `Preview image URL: ${metadata.imageUrl || '(none)'}`,
-    `User request: ${instruction || (metadata.url ? 'Create a styled quick-launch widget for this link.' : `Create a styled launcher widget for ${targetAppName || targetPackage}.`)}`,
+    `User request: ${instruction || (metadata.url ? 'Create a styled quick-launch widget for this link.' : `Create a styled launcher widget for ${targetShortcutLabel || targetAppName || targetPackage}.`)}`,
+    'Compose 1–3 synergistic interactive blocks inside blocks[] and 3–6 strictly widget-specific customProps bound via blockId + propKey.',
     colorMode === 'dynamic'
-      ? 'The widget will render with Android Dynamic Color (GlanceTheme.colors). Still return harmonious tonal fallback hex colors matching the user mood and seed.'
-      : 'Design a cohesive, bespoke Material 3 tonal palette (backgroundColor, textColor, accentColor) tailored to the subject and theme.',
+      ? 'Also return harmonious tonal hex colors fitting the subject mood as fallbacks.'
+      : 'Design a distinct, evocative palette (backgroundColor, textColor, accentColor) matching the subject mood.',
   ].join('\n');
 
   try {
     const ai = getAiClient();
-    const interaction = await ai.interactions.create({
-      model,
-      input: prompt,
-      system_instruction: SYSTEM_INSTRUCTION,
-      store: false,
-      ...(effort !== 'auto'
-        ? { generation_config: { thinking_level: effort as 'minimal' | 'low' | 'medium' | 'high' } }
-        : {}),
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: WIDGET_RESPONSE_SCHEMA,
-      },
-    });
+    const runModel = async (targetModel: string) =>
+      Promise.race([
+        ai.interactions.create({
+          model: targetModel,
+          input: prompt,
+          system_instruction: SYSTEM_INSTRUCTION,
+          store: false,
+          ...(effort !== 'auto'
+            ? { generation_config: { thinking_level: effort as 'minimal' | 'low' | 'medium' | 'high' } }
+            : {}),
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: WIDGET_RESPONSE_SCHEMA,
+          },
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Request timed out')), 22000)
+        ),
+      ]);
+
+    let interaction;
+    try {
+      interaction = await runModel(model);
+    } catch (firstErr) {
+      if (model !== 'gemini-3.5-flash-lite') {
+        interaction = await runModel('gemini-3.5-flash-lite');
+      } else {
+        throw firstErr;
+      }
+    }
 
     const outputText = interaction.output_text?.trim();
     if (!outputText) {
@@ -677,12 +948,15 @@ app.post('/api/generate-widget', async (req: Request, res: Response) => {
       sourceUrl: metadata.url,
       instruction,
       fallbackImageUrl: metadata.imageUrl,
-      requestedKind: templateHint,
+      layoutHint: layoutHint === 'auto' ? undefined : layoutHint,
+      finishHint: finishHint === 'auto' ? undefined : finishHint,
       sizePreset,
       visualStyle: requestedStyle,
       openMode: requestedOpenMode,
       targetPackage,
       targetAppName,
+      targetActivity,
+      targetShortcutLabel,
       colorMode,
       createdByAi: true,
     });

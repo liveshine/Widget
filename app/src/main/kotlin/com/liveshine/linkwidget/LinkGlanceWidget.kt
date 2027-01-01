@@ -3,7 +3,6 @@ package com.liveshine.linkwidget
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.net.Uri
 import android.os.Build
 import android.widget.RemoteViews
 import androidx.compose.runtime.Composable
@@ -46,8 +45,10 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextDecoration
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
-import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import kotlin.math.abs
 
 class LinkGlanceWidget : GlanceAppWidget() {
     override val sizeMode: SizeMode = SizeMode.Responsive(
@@ -92,6 +93,7 @@ private data class ResolvedPalette(
     val onAccentArgb: Int,
     val background: ColorProvider,
     val tileBg: ColorProvider,
+    val trackBg: ColorProvider,
     val onSurface: ColorProvider,
     val onSurfaceMuted: ColorProvider,
     val accent: ColorProvider,
@@ -117,6 +119,7 @@ private fun resolvePalette(context: Context, design: WidgetDesign): ResolvedPale
             onAccentArgb = onAc,
             background = GlanceTheme.colors.widgetBackground,
             tileBg = ColorProvider(composeColor(tile)),
+            trackBg = GlanceTheme.colors.secondaryContainer,
             onSurface = GlanceTheme.colors.onSurface,
             onSurfaceMuted = GlanceTheme.colors.onSurfaceVariant,
             accent = GlanceTheme.colors.primary,
@@ -128,7 +131,8 @@ private fun resolvePalette(context: Context, design: WidgetDesign): ResolvedPale
         val ac = design.accent()
         val onAc = design.onAccent()
         val muted = WidgetVisuals.withAlpha(fg, 190)
-        val tile = WidgetVisuals.withAlpha(WidgetVisuals.blend(bg, fg, 0.14f), 195)
+        val tile = WidgetVisuals.withAlpha(WidgetVisuals.blend(bg, fg, 0.12f), 205)
+        val track = WidgetVisuals.withAlpha(fg, 44)
         ResolvedPalette(
             bgArgb = bg,
             tileArgb = tile,
@@ -138,6 +142,7 @@ private fun resolvePalette(context: Context, design: WidgetDesign): ResolvedPale
             onAccentArgb = onAc,
             background = ColorProvider(composeColor(bg)),
             tileBg = ColorProvider(composeColor(tile)),
+            trackBg = ColorProvider(composeColor(track)),
             onSurface = ColorProvider(composeColor(fg)),
             onSurfaceMuted = ColorProvider(composeColor(muted)),
             accent = ColorProvider(composeColor(ac)),
@@ -174,7 +179,7 @@ private fun EmptyWidget(context: Context) {
         )
         Spacer(GlanceModifier.height(4.dp))
         Text(
-            "Tap to design an interactive Bento widget",
+            "Tap to compose a bespoke Android widget",
             style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         )
     }
@@ -192,7 +197,7 @@ private fun MaterialWidgetCard(context: Context, design: WidgetDesign, bitmap: B
     val backdropBitmap = WidgetVisuals.renderBackdrop(
         bgColor = palette.bgArgb,
         accentColor = palette.accentArgb,
-        visualStyle = design.visualStyle,
+        surfaceFinish = design.surfaceFinish.ifBlank { design.visualStyle },
         widthPx = if (wide) 640 else 380,
         heightPx = if (tall) 460 else if (compact) 180 else 320,
         cornerRadiusPx = 62f
@@ -202,13 +207,11 @@ private fun MaterialWidgetCard(context: Context, design: WidgetDesign, bitmap: B
         context = context,
         rawUrl = design.url,
         openMode = design.openMode,
-        targetPackage = design.targetPackage
+        targetPackage = design.targetPackage,
+        targetActivity = design.targetActivity
     )
 
-    val showEyebrow = design.customPropBool("showEyebrow", true)
-    val showSubtitle = design.customPropBool("showSubtitle", true)
-    val tightDensity = design.customPropValue("density", "cozy").lowercase() == "compact"
-    val renderDesign = if (showSubtitle) design else design.copy(subtitle = "")
+    val blocks = design.effectiveBlocks()
     val targetChip = design.describeTarget()
 
     Box(
@@ -222,63 +225,59 @@ private fun MaterialWidgetCard(context: Context, design: WidgetDesign, bitmap: B
         Column(
             modifier = GlanceModifier
                 .fillMaxSize()
-                .padding(if (compact || tightDensity) 10.dp else 14.dp),
+                .padding(if (compact) 10.dp else 13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (!compact && ((showEyebrow && design.eyebrow.isNotBlank()) || targetChip.isNotBlank() || design.liveSource != WidgetDesign.LIVE_NONE || (design.kind == "list" && design.items.isNotEmpty()))) {
+            if (!compact && (design.eyebrow.isNotBlank() || targetChip.isNotBlank() || design.liveSource != WidgetDesign.LIVE_NONE)) {
                 Row(
                     modifier = GlanceModifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (showEyebrow && design.eyebrow.isNotBlank()) {
-                        Box(
-                            modifier = GlanceModifier
-                                .cornerRadius(99.dp)
-                                .background(palette.tileBg)
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                design.eyebrow,
-                                style = TextStyle(color = palette.accent, fontSize = 10.sp, fontWeight = FontWeight.Medium),
-                                maxLines = 1
-                            )
-                        }
-                    } else if (targetChip.isNotBlank()) {
-                        Box(
-                            modifier = GlanceModifier
-                                .cornerRadius(99.dp)
-                                .background(palette.tileBg)
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                targetChip,
-                                style = TextStyle(color = palette.accent, fontSize = 10.sp, fontWeight = FontWeight.Medium),
-                                maxLines = 1
-                            )
+                    Row(modifier = GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
+                        if (design.eyebrow.isNotBlank()) {
+                            Box(
+                                modifier = GlanceModifier
+                                    .cornerRadius(99.dp)
+                                    .background(palette.tileBg)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    design.eyebrow,
+                                    style = TextStyle(color = palette.accent, fontSize = 10.sp, fontWeight = FontWeight.Medium),
+                                    maxLines = 1
+                                )
+                            }
+                        } else if (targetChip.isNotBlank()) {
+                            Box(
+                                modifier = GlanceModifier
+                                    .cornerRadius(99.dp)
+                                    .background(palette.tileBg)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    targetChip,
+                                    style = TextStyle(color = palette.accent, fontSize = 10.sp, fontWeight = FontWeight.Medium),
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
-                    Spacer(GlanceModifier.defaultWeight())
-                    if (design.kind == "list" && design.items.isNotEmpty()) {
-                        Text(
-                            "${design.completedCount()}/${design.items.size}",
-                            style = TextStyle(color = palette.onSurfaceMuted, fontSize = 10.sp, fontWeight = FontWeight.Medium),
-                            maxLines = 1
-                        )
-                    } else if (design.liveSource != WidgetDesign.LIVE_NONE) {
+                    Spacer(GlanceModifier.width(4.dp))
+                    if (design.liveSource != WidgetDesign.LIVE_NONE) {
                         Box(
                             modifier = GlanceModifier
                                 .cornerRadius(99.dp)
                                 .background(palette.tileBg)
                                 .clickable(actionRunCallback<RefreshLiveWidgetAction>())
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .padding(horizontal = if (square) 7.dp else 8.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                "↻ ${design.lastUpdated.ifBlank { "Sync" }}",
+                                if (square) "↻" else "↻ ${design.lastUpdated.ifBlank { "Sync" }}",
                                 style = TextStyle(color = palette.accent, fontSize = 10.sp, fontWeight = FontWeight.Medium),
                                 maxLines = 1
                             )
                         }
-                    } else if (showEyebrow && design.eyebrow.isNotBlank() && targetChip.isNotBlank() && !square) {
+                    } else if (design.eyebrow.isNotBlank() && targetChip.isNotBlank() && !square) {
                         Text(
                             targetChip,
                             style = TextStyle(color = palette.onSurfaceMuted, fontSize = 10.sp, fontWeight = FontWeight.Medium),
@@ -286,114 +285,70 @@ private fun MaterialWidgetCard(context: Context, design: WidgetDesign, bitmap: B
                         )
                     }
                 }
-                Spacer(GlanceModifier.height(if (tightDensity) 4.dp else 6.dp))
+                Spacer(GlanceModifier.height(6.dp))
             }
 
-            when (renderDesign.kind) {
-                "progress" -> ProgressBentoTemplate(renderDesign, palette, compact, square, tall)
-                "metric" -> MetricBentoTemplate(renderDesign, palette, compact, square, tall)
-                "clock" -> ClockBentoTemplate(context, renderDesign, palette, compact, square, tall)
-                "calendar" -> CalendarBentoTemplate(renderDesign, palette, compact, square, tall)
-                "list" -> ChecklistBentoTemplate(renderDesign, palette, compact, square, tall)
-                "actions" -> ShortcutsBentoTemplate(context, renderDesign, palette, openIntent, wide, square, tall)
-                "media" -> MediaTemplate(renderDesign, bitmap, palette, compact, square, tall)
-                "image" -> ImageTemplate(renderDesign, bitmap, palette, compact, square, tall)
-                else -> TextTemplate(renderDesign, palette, compact, square, tall)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProgressBentoTemplate(
-    d: WidgetDesign,
-    p: ResolvedPalette,
-    compact: Boolean,
-    square: Boolean,
-    tall: Boolean
-) {
-    val ringLabel = if (d.targetValue != 100 && d.targetValue > 0) {
-        "${d.currentValue}/${d.targetValue}"
-    } else {
-        "${d.progressPercent}%"
-    }
-    val ringBitmap = WidgetVisuals.renderProgressRing(
-        percent = d.progressPercent,
-        trackColor = p.tileArgb,
-        accentColor = p.accentArgb,
-        textColor = p.fgArgb,
-        labelText = ringLabel,
-        sizePx = if (compact) 128 else if (tall) 240 else 200
-    )
-
-    if (square) {
-        Column(
-            modifier = GlanceModifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Image(
-                provider = ImageProvider(ringBitmap),
-                contentDescription = "${d.progressPercent}% progress",
-                modifier = GlanceModifier.width(64.dp).height(64.dp)
-            )
-            Spacer(GlanceModifier.height(6.dp))
-            Text(
-                d.title,
-                style = TextStyle(color = p.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold),
-                maxLines = 1
-            )
-            Spacer(GlanceModifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StepPillButton("−", -1, p, secondary = true)
-                Spacer(GlanceModifier.width(6.dp))
-                StepPillButton("+${d.stepSize.coerceAtLeast(1)}", 1, p, secondary = false)
-            }
-        }
-        return
-    }
-
-    Row(
-        modifier = GlanceModifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        val ringDim = if (compact) 46.dp else if (tall) 92.dp else 76.dp
-        Image(
-            provider = ImageProvider(ringBitmap),
-            contentDescription = "${d.progressPercent}% progress",
-            modifier = GlanceModifier.width(ringDim).height(ringDim)
-        )
-        Spacer(GlanceModifier.width(if (compact) 8.dp else 12.dp))
-        Column(modifier = GlanceModifier.defaultWeight()) {
-            Text(
-                d.title,
-                style = TextStyle(
-                    color = p.onSurface,
-                    fontSize = if (compact) 13.sp else if (tall) 19.sp else 16.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                maxLines = if (tall) 2 else 1
-            )
-            if (d.metricLabel.isNotBlank()) {
-                Text(
-                    d.metricLabel,
-                    style = TextStyle(color = p.accent, fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                    maxLines = 1
-                )
-            }
-            if (tall && d.subtitle.isNotBlank()) {
-                Spacer(GlanceModifier.height(2.dp))
-                Text(
-                    d.subtitle,
-                    style = TextStyle(color = p.onSurfaceMuted, fontSize = 11.sp),
-                    maxLines = 2
-                )
-            }
-            if (!compact) {
-                Spacer(GlanceModifier.height(if (tall) 10.dp else 8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    StepPillButton("−", -1, p, secondary = true)
-                    Spacer(GlanceModifier.width(6.dp))
-                    StepPillButton("+${d.stepSize.coerceAtLeast(1)}", 1, p, secondary = false)
+            if (compact) {
+                if (blocks.size >= 2) {
+                    Row(modifier = GlanceModifier.fillMaxWidth().defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = GlanceModifier.defaultWeight()) {
+                            GlanceBlockRenderer(context, design, blocks[0], bitmap, palette, openIntent, compact = true, square = false, tall = false, wide = wide)
+                        }
+                        Spacer(GlanceModifier.width(6.dp))
+                        Column(modifier = GlanceModifier.defaultWeight()) {
+                            GlanceBlockRenderer(context, design, blocks[1], bitmap, palette, openIntent, compact = true, square = false, tall = false, wide = wide)
+                        }
+                    }
+                } else {
+                    GlanceBlockRenderer(context, design, blocks.first(), bitmap, palette, openIntent, compact = true, square = false, tall = false, wide = wide)
+                }
+            } else if (square) {
+                if (blocks.size >= 2) {
+                    Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
+                        blocks.take(2).forEachIndexed { idx, blk ->
+                            if (idx > 0) Spacer(GlanceModifier.height(5.dp))
+                            GlanceBlockRenderer(context, design, blk, bitmap, palette, openIntent, compact = false, square = true, tall = false, wide = false)
+                        }
+                    }
+                } else {
+                    GlanceBlockRenderer(context, design, blocks.first(), bitmap, palette, openIntent, compact = false, square = true, tall = false, wide = false)
+                }
+            } else if (design.layoutMode == WidgetDesign.LAYOUT_COMPACT_BAR) {
+                if (blocks.size >= 2) {
+                    Row(modifier = GlanceModifier.fillMaxWidth().defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = GlanceModifier.defaultWeight()) {
+                            GlanceBlockRenderer(context, design, blocks[0], bitmap, palette, openIntent, compact = false, square = false, tall = tall, wide = wide)
+                        }
+                        Spacer(GlanceModifier.width(8.dp))
+                        Column(modifier = GlanceModifier.defaultWeight()) {
+                            GlanceBlockRenderer(context, design, blocks[1], bitmap, palette, openIntent, compact = false, square = false, tall = tall, wide = wide)
+                        }
+                    }
+                } else {
+                    GlanceBlockRenderer(context, design, blocks.first(), bitmap, palette, openIntent, compact = false, square = false, tall = tall, wide = wide)
+                }
+            } else if (blocks.size >= 2 && (design.layoutMode == WidgetDesign.LAYOUT_SPLIT_HERO || design.layoutMode == WidgetDesign.LAYOUT_BENTO_MOSAIC)) {
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = GlanceModifier.defaultWeight()) {
+                        GlanceBlockRenderer(context, design, blocks[0], bitmap, palette, openIntent, compact = false, square = false, tall = tall, wide = false)
+                    }
+                    Spacer(GlanceModifier.width(8.dp))
+                    Column(modifier = GlanceModifier.defaultWeight()) {
+                        blocks.drop(1).take(2).forEachIndexed { idx, blk ->
+                            if (idx > 0) Spacer(GlanceModifier.height(6.dp))
+                            GlanceBlockRenderer(context, design, blk, bitmap, palette, openIntent, compact = false, square = false, tall = tall, wide = false)
+                        }
+                    }
+                }
+            } else {
+                Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
+                    blocks.take(if (tall) 3 else 2).forEachIndexed { idx, blk ->
+                        if (idx > 0) Spacer(GlanceModifier.height(6.dp))
+                        GlanceBlockRenderer(context, design, blk, bitmap, palette, openIntent, compact = false, square = false, tall = tall, wide = wide)
+                    }
                 }
             }
         }
@@ -401,565 +356,515 @@ private fun ProgressBentoTemplate(
 }
 
 @Composable
-private fun StepPillButton(label: String, delta: Int, p: ResolvedPalette, secondary: Boolean) {
+private fun GlanceBlockRenderer(
+    context: Context,
+    d: WidgetDesign,
+    b: WidgetBlock,
+    bitmap: Bitmap?,
+    p: ResolvedPalette,
+    openIntent: Intent,
+    compact: Boolean,
+    square: Boolean,
+    tall: Boolean,
+    wide: Boolean
+) {
+    when (b.type) {
+        WidgetBlock.COUNTDOWN -> {
+            val dInfo = WidgetDesign.computeDaysUntil(b.targetDate)
+            val daysLabel = dInfo?.let { if (it.first == 0L) "Today" else "${abs(it.first)}d" } ?: d.metricValue.ifBlank { "Soon" }
+            val subText = dInfo?.second.orEmpty()
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = GlanceModifier.defaultWeight()) {
+                    Text(
+                        b.targetDate.ifBlank { "Target" },
+                        style = TextStyle(color = p.accent, fontSize = 10.sp, fontWeight = FontWeight.Medium),
+                        maxLines = 1
+                    )
+                    Text(
+                        b.eventTitle.ifBlank { d.title },
+                        style = TextStyle(color = p.onSurface, fontSize = if (compact || square) 13.sp else 15.sp, fontWeight = FontWeight.Bold),
+                        maxLines = 1
+                    )
+                    if (!compact && b.note.isNotBlank()) {
+                        Text(b.note, style = TextStyle(color = p.onSurfaceMuted, fontSize = 10.sp), maxLines = 1)
+                    }
+                }
+                Spacer(GlanceModifier.width(8.dp))
+                Box(
+                    modifier = GlanceModifier
+                        .cornerRadius(14.dp)
+                        .background(p.tileBg)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(daysLabel, style = TextStyle(color = p.accent, fontSize = if (compact) 18.sp else 22.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                        if (subText.isNotBlank() && !compact) {
+                            Text(subText, style = TextStyle(color = p.onSurfaceMuted, fontSize = 9.sp), maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        WidgetBlock.RING_GAUGE -> {
+            val safeT = b.target.coerceAtLeast(1)
+            val pct = ((b.current * 100f) / safeT).toInt().coerceIn(0, 100)
+            val ringLabel = if (safeT != 100) "${b.current}/$safeT" else "$pct%"
+            val ringBitmap = WidgetVisuals.renderProgressRing(
+                percent = pct,
+                trackColor = p.tileArgb,
+                accentColor = p.accentArgb,
+                textColor = p.fgArgb,
+                labelText = ringLabel,
+                sizePx = if (compact) 128 else if (tall) 210 else 180
+            )
+            val ringDim = if (compact) 46.dp else if (square) 58.dp else 64.dp
+            Row(
+                modifier = GlanceModifier.fillMaxWidth().cornerRadius(14.dp).background(p.tileBg).padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = GlanceModifier.defaultWeight()) {
+                    Text(
+                        b.label.ifBlank { d.title },
+                        style = TextStyle(color = p.onSurface, fontSize = if (compact) 12.sp else 13.sp, fontWeight = FontWeight.Bold),
+                        maxLines = 1
+                    )
+                    if (!compact && b.unit.isNotBlank()) {
+                        Text("${b.current} of $safeT ${b.unit}", style = TextStyle(color = p.onSurfaceMuted, fontSize = 10.sp), maxLines = 1)
+                    }
+                    if (!compact) {
+                        Spacer(GlanceModifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            BlockStepPill("−", b.id, -1, p, secondary = true)
+                            Spacer(GlanceModifier.width(5.dp))
+                            BlockStepPill("+${b.step.coerceAtLeast(1)}", b.id, 1, p, secondary = false)
+                        }
+                    }
+                }
+                Spacer(GlanceModifier.width(6.dp))
+                Image(
+                    provider = ImageProvider(ringBitmap),
+                    contentDescription = "$pct%",
+                    modifier = GlanceModifier.width(ringDim).height(ringDim)
+                )
+            }
+        }
+
+        WidgetBlock.BAR_METER -> {
+            val safeT = b.target.coerceAtLeast(1)
+            val barBmp = WidgetVisuals.renderBarMeter(
+                current = b.current,
+                target = safeT,
+                segments = b.segments,
+                trackColor = p.tileArgb,
+                accentColor = p.accentArgb,
+                widthPx = 360,
+                heightPx = 32
+            )
+            val blocks = d.effectiveBlocks()
+            val isNarrowSplit = blocks.size >= 2 && (d.layoutMode == WidgetDesign.LAYOUT_SPLIT_HERO || d.layoutMode == WidgetDesign.LAYOUT_BENTO_MOSAIC)
+            Column(
+                modifier = GlanceModifier.fillMaxWidth().cornerRadius(14.dp).background(p.tileBg).padding(9.dp)
+            ) {
+                if (isNarrowSplit) {
+                    Text(b.label.ifBlank { d.title }, style = TextStyle(color = p.onSurface, fontSize = 11.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                    Text("${b.current}/$safeT ${b.unit}", style = TextStyle(color = p.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                } else {
+                    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(b.label.ifBlank { d.title }, style = TextStyle(color = p.onSurface, fontSize = 12.sp, fontWeight = FontWeight.Bold), modifier = GlanceModifier.defaultWeight(), maxLines = 1)
+                        Text("${b.current}/$safeT ${b.unit}", style = TextStyle(color = p.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                    }
+                }
+                Spacer(GlanceModifier.height(5.dp))
+                Image(
+                    provider = ImageProvider(barBmp),
+                    contentDescription = "${b.current} of $safeT",
+                    contentScale = ContentScale.FillBounds,
+                    modifier = GlanceModifier.fillMaxWidth().height(10.dp)
+                )
+                if (!compact) {
+                    Spacer(GlanceModifier.height(6.dp))
+                    Row(modifier = GlanceModifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                        BlockStepPill("−", b.id, -1, p, secondary = true)
+                        Spacer(GlanceModifier.width(5.dp))
+                        BlockStepPill("+${b.step.coerceAtLeast(1)}", b.id, 1, p, secondary = false)
+                    }
+                }
+            }
+        }
+
+        WidgetBlock.STREAK_DOTS -> {
+            val doneCount = b.days.count { it.done }
+            Column(
+                modifier = GlanceModifier.fillMaxWidth().cornerRadius(14.dp).background(p.tileBg).padding(8.dp)
+            ) {
+                Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(b.label.ifBlank { "Streak" }, style = TextStyle(color = p.onSurface, fontSize = 11.sp, fontWeight = FontWeight.Bold), modifier = GlanceModifier.defaultWeight(), maxLines = 1)
+                    Text("$doneCount/${b.days.size}", style = TextStyle(color = p.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                }
+                Spacer(GlanceModifier.height(6.dp))
+                Row(modifier = GlanceModifier.fillMaxWidth()) {
+                    b.days.take(7).forEachIndexed { idx, day ->
+                        if (idx > 0) Spacer(GlanceModifier.width(3.dp))
+                        Box(
+                            modifier = GlanceModifier
+                                .defaultWeight()
+                                .cornerRadius(8.dp)
+                                .background(if (day.done) p.accent else p.trackBg)
+                                .clickable(
+                                    actionRunCallback<ToggleStreakDotAction>(
+                                        actionParametersOf(
+                                            WidgetActionKeys.BLOCK_ID to b.id,
+                                            WidgetActionKeys.ITEM_INDEX to idx
+                                        )
+                                    )
+                                )
+                                .padding(vertical = 5.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                day.label,
+                                style = TextStyle(color = if (day.done) p.onAccent else p.onSurfaceMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        WidgetBlock.CHECKLIST -> {
+            val denseStack = tall && d.effectiveBlocks().size >= 3 && d.layoutMode != WidgetDesign.LAYOUT_SPLIT_HERO && d.layoutMode != WidgetDesign.LAYOUT_BENTO_MOSAIC
+            val maxRows = when {
+                compact -> 1
+                square -> 3
+                denseStack -> 2
+                tall -> 4
+                else -> 3
+            }
+            Column(modifier = GlanceModifier.fillMaxWidth()) {
+                if (b.label.isNotBlank() && !compact) {
+                    Row(modifier = GlanceModifier.fillMaxWidth()) {
+                        Text(b.label, style = TextStyle(color = p.onSurfaceMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold), modifier = GlanceModifier.defaultWeight(), maxLines = 1)
+                        Text("${b.items.count { it.done }}/${b.items.size}", style = TextStyle(color = p.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                    }
+                    Spacer(GlanceModifier.height(4.dp))
+                }
+                b.items.take(maxRows).forEachIndexed { idx, row ->
+                    val iconBmp = WidgetVisuals.renderCheckIcon(row.done, p.accentArgb, p.onAccentArgb, p.mutedArgb)
+                    if (idx > 0) Spacer(GlanceModifier.height(4.dp))
+                    Row(
+                        modifier = GlanceModifier
+                            .fillMaxWidth()
+                            .cornerRadius(10.dp)
+                            .background(p.tileBg)
+                            .clickable(
+                                actionRunCallback<ToggleBlockCheckAction>(
+                                    actionParametersOf(
+                                        WidgetActionKeys.BLOCK_ID to b.id,
+                                        WidgetActionKeys.ITEM_INDEX to idx
+                                    )
+                                )
+                            )
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            provider = ImageProvider(iconBmp),
+                            contentDescription = if (row.done) "Done" else "Pending",
+                            modifier = GlanceModifier.width(15.dp).height(15.dp)
+                        )
+                        Spacer(GlanceModifier.width(7.dp))
+                        Text(
+                            row.text,
+                            style = TextStyle(
+                                color = if (row.done) p.onSurfaceMuted else p.onSurface,
+                                fontSize = if (square) 10.sp else 11.sp,
+                                textDecoration = if (row.done) TextDecoration.LineThrough else TextDecoration.None
+                            ),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        WidgetBlock.FLASHCARD -> {
+            val entries = b.entries.ifEmpty { listOf(d.title) }
+            val idx = b.activeIndex.coerceIn(0, entries.lastIndex)
+            val entry = entries[idx]
+            val parts = entry.split(" — ", " - ", " | ", limit = 2)
+            val front = parts.first().trim()
+            val back = parts.getOrNull(1)?.trim().orEmpty()
+            Column(
+                modifier = GlanceModifier.fillMaxWidth().cornerRadius(14.dp).background(p.tileBg).padding(10.dp)
+            ) {
+                Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(b.label.ifBlank { d.title }, style = TextStyle(color = p.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold), modifier = GlanceModifier.defaultWeight(), maxLines = 1)
+                    Text("${idx + 1}/${entries.size}", style = TextStyle(color = p.onSurfaceMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                }
+                Spacer(GlanceModifier.height(4.dp))
+                Text(front, style = TextStyle(color = p.onSurface, fontSize = if (square) 13.sp else 15.sp, fontWeight = FontWeight.Bold), maxLines = 2)
+                if (back.isNotBlank()) {
+                    Text(back, style = TextStyle(color = p.onSurfaceMuted, fontSize = 11.sp), maxLines = 1)
+                }
+                if (entries.size > 1 && !compact) {
+                    Spacer(GlanceModifier.height(6.dp))
+                    Row(modifier = GlanceModifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                        Box(
+                            modifier = GlanceModifier
+                                .cornerRadius(99.dp)
+                                .background(p.accent)
+                                .clickable(
+                                    actionRunCallback<CycleFlashcardAction>(
+                                        actionParametersOf(
+                                            WidgetActionKeys.BLOCK_ID to b.id,
+                                            WidgetActionKeys.PROGRESS_DELTA to 1
+                                        )
+                                    )
+                                )
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text("${b.ctaLabel.ifBlank { "Next" }} ›", style = TextStyle(color = p.onAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        WidgetBlock.LIVE_CLOCK -> {
+            val multi = d.effectiveBlocks().size >= 2
+            val tightClock = (compact || square) && multi
+            Column(
+                modifier = GlanceModifier.fillMaxWidth().cornerRadius(14.dp).background(p.tileBg).padding(if (tightClock) 6.dp else 9.dp)
+            ) {
+                Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(b.cityLabel.ifBlank { "Local" }, style = TextStyle(color = p.onSurfaceMuted, fontSize = if (tightClock) 9.sp else 10.sp, fontWeight = FontWeight.Bold), modifier = GlanceModifier.defaultWeight(), maxLines = 1)
+                    if (b.badgeText.isNotBlank()) {
+                        Text(b.badgeText, style = TextStyle(color = p.accent, fontSize = if (tightClock) 8.sp else 9.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+                    }
+                }
+                if (b.offsetMinutes == 0) {
+                    val views = RemoteViews(context.packageName, R.layout.widget_clock_live)
+                    AndroidRemoteViews(remoteViews = views)
+                } else {
+                    val zoneTime = ZonedDateTime.now(ZoneOffset.ofTotalSeconds(b.offsetMinutes * 60))
+                    Text(
+                        zoneTime.format(DateTimeFormatter.ofPattern("HH:mm")),
+                        style = TextStyle(color = p.accent, fontSize = if (tightClock) 19.sp else if (compact) 23.sp else if (tall) 32.sp else 28.sp, fontWeight = FontWeight.Bold),
+                        maxLines = 1
+                    )
+                    Text(
+                        zoneTime.format(DateTimeFormatter.ofPattern("EEE, d MMM")),
+                        style = TextStyle(color = p.onSurfaceMuted, fontSize = if (tightClock) 9.sp else 10.sp),
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        WidgetBlock.HERO_STAT -> {
+            val multi = d.effectiveBlocks().size >= 2
+            val tightStat = (compact || square) && multi
+            Column(modifier = GlanceModifier.fillMaxWidth()) {
+                Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(b.label.ifBlank { d.title }, style = TextStyle(color = p.onSurfaceMuted, fontSize = if (tightStat) 10.sp else 11.sp, fontWeight = FontWeight.Medium), modifier = GlanceModifier.defaultWeight(), maxLines = 1)
+                    if (compact && d.liveSource != WidgetDesign.LIVE_NONE) {
+                        Box(
+                            modifier = GlanceModifier
+                                .cornerRadius(99.dp)
+                                .background(p.tileBg)
+                                .clickable(actionRunCallback<RefreshLiveWidgetAction>())
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                        ) {
+                            Text("↻", style = TextStyle(color = p.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                        }
+                    }
+                }
+                Text(
+                    b.value.ifBlank { d.metricValue.ifBlank { "—" } },
+                    style = TextStyle(color = p.accent, fontSize = if (tightStat) 21.sp else if (compact) 24.sp else if (tall) 36.sp else 32.sp, fontWeight = FontWeight.Bold),
+                    maxLines = 1
+                )
+                if (b.caption.isNotBlank() || d.metricLabel.isNotBlank()) {
+                    Text(b.caption.ifBlank { d.metricLabel }, style = TextStyle(color = p.onSurface, fontSize = if (tightStat) 10.sp else 11.sp), maxLines = 1)
+                }
+            }
+        }
+
+        WidgetBlock.SPARKLINE -> {
+            val pts = b.points.ifEmpty { d.sparkline }
+            val tightSpark = (compact || square) && d.effectiveBlocks().size >= 2
+            if (pts.size >= 2) {
+                val sparkBmp = WidgetVisuals.renderSparkline(pts, p.accentArgb, widthPx = 300, heightPx = 100)
+                Column(modifier = GlanceModifier.fillMaxWidth().cornerRadius(14.dp).background(p.tileBg).padding(if (tightSpark) 6.dp else 8.dp)) {
+                    Image(
+                        provider = ImageProvider(sparkBmp),
+                        contentDescription = b.label.ifBlank { "Trend" },
+                        contentScale = ContentScale.Fit,
+                        modifier = GlanceModifier.fillMaxWidth().height(if (tightSpark) 26.dp else if (tall) 58.dp else 38.dp)
+                    )
+                    Text(
+                        b.label.ifBlank { d.lastUpdated.ifBlank { "${pts.size} pts" } },
+                        style = TextStyle(color = p.onSurfaceMuted, fontSize = 9.sp),
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        WidgetBlock.ACTION_TILES -> {
+            val list = b.tiles.ifEmpty { d.actions }.ifEmpty { listOf(WidgetAction(d.buttonLabel, d.url)) }.take(if (compact) 2 else 4)
+            val rows = if (square && list.size > 2) list.chunked(2) else if (square) list.map { listOf(it) } else if (wide && list.size > 2) list.chunked(2) else listOf(list)
+            Column(modifier = GlanceModifier.fillMaxWidth()) {
+                if (b.label.isNotBlank() && !compact) {
+                    Text(b.label, style = TextStyle(color = p.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                    Spacer(GlanceModifier.height(5.dp))
+                }
+                rows.forEachIndexed { rIdx, rowItems ->
+                    if (rIdx > 0) Spacer(GlanceModifier.height(5.dp))
+                    Row(modifier = GlanceModifier.fillMaxWidth()) {
+                        rowItems.forEachIndexed { cIdx, action ->
+                            if (cIdx > 0) Spacer(GlanceModifier.width(5.dp))
+                            val tileIntent = if (action.url.isNotBlank() || action.targetPackage.isNotBlank() || action.targetActivity.isNotBlank()) {
+                                LinkLauncher.buildLaunchIntent(
+                                    context = context,
+                                    rawUrl = action.url,
+                                    openMode = d.openMode,
+                                    targetPackage = action.targetPackage.ifBlank { d.targetPackage },
+                                    targetActivity = action.targetActivity.ifBlank { d.targetActivity }
+                                )
+                            } else {
+                                openIntent
+                            }
+                            Box(
+                                modifier = GlanceModifier
+                                    .defaultWeight()
+                                    .cornerRadius(12.dp)
+                                    .background(if (rIdx == 0 && cIdx == 0) p.accent else p.tileBg)
+                                    .clickable(actionStartActivity(tileIntent))
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Text(
+                                    "${action.label} ↗",
+                                    style = TextStyle(
+                                        color = if (rIdx == 0 && cIdx == 0) p.onAccent else p.onSurface,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        WidgetBlock.MEDIA_CARD -> {
+            val isNarrowSplit = d.effectiveBlocks().size >= 2 && (d.layoutMode == WidgetDesign.LAYOUT_SPLIT_HERO || d.layoutMode == WidgetDesign.LAYOUT_BENTO_MOSAIC)
+            val badge = b.badge.ifBlank { d.buttonLabel }
+            val sub = b.subtitle.ifBlank { d.subtitle }
+            if (isNarrowSplit && !compact && !square) {
+                Column(modifier = GlanceModifier.fillMaxWidth().cornerRadius(14.dp).background(p.tileBg).padding(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = GlanceModifier.fillMaxWidth()) {
+                        if (bitmap != null) {
+                            Image(
+                                provider = ImageProvider(bitmap),
+                                contentDescription = b.label.ifBlank { d.title },
+                                contentScale = ContentScale.Crop,
+                                modifier = GlanceModifier.width(38.dp).height(38.dp).cornerRadius(10.dp)
+                            )
+                        }
+                        Spacer(GlanceModifier.defaultWeight())
+                        if (badge.isNotBlank()) {
+                            Box(modifier = GlanceModifier.cornerRadius(99.dp).background(p.accent).padding(horizontal = 8.dp, vertical = 3.dp)) {
+                                Text(badge, style = TextStyle(color = p.onAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                            }
+                        }
+                    }
+                    Spacer(GlanceModifier.height(5.dp))
+                    Text(b.label.ifBlank { d.title }, style = TextStyle(color = p.onSurface, fontSize = 12.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                    if (sub.isNotBlank()) {
+                        Text(sub, style = TextStyle(color = p.onSurfaceMuted, fontSize = 10.sp), maxLines = 1)
+                    }
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = GlanceModifier.fillMaxWidth()) {
+                    if (bitmap != null) {
+                        val dim = if (compact) 42.dp else if (tall) 76.dp else 56.dp
+                        Image(
+                            provider = ImageProvider(bitmap),
+                            contentDescription = b.label.ifBlank { d.title },
+                            contentScale = ContentScale.Crop,
+                            modifier = GlanceModifier.width(dim).height(dim).cornerRadius(14.dp)
+                        )
+                        Spacer(GlanceModifier.width(10.dp))
+                    }
+                    Column(modifier = GlanceModifier.defaultWeight()) {
+                        Text(b.label.ifBlank { d.title }, style = TextStyle(color = p.onSurface, fontSize = if (compact) 13.sp else 15.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                        if (sub.isNotBlank() && !compact) {
+                            Text(sub, style = TextStyle(color = p.onSurfaceMuted, fontSize = 11.sp), maxLines = 2)
+                        }
+                    }
+                    if (!compact && badge.isNotBlank()) {
+                        Spacer(GlanceModifier.width(6.dp))
+                        Box(modifier = GlanceModifier.cornerRadius(99.dp).background(p.accent).padding(horizontal = 10.dp, vertical = 5.dp)) {
+                            Text(badge, style = TextStyle(color = p.onAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        else -> {
+            Column(
+                modifier = GlanceModifier.fillMaxWidth().cornerRadius(14.dp).background(p.tileBg).padding(9.dp)
+            ) {
+                Text(
+                    b.text.ifBlank { d.subtitle.ifBlank { d.title } },
+                    style = TextStyle(color = p.onSurface, fontSize = if (compact) 11.sp else 12.sp, fontWeight = FontWeight.Medium),
+                    maxLines = if (tall) 3 else 2
+                )
+                if (!compact && b.author.isNotBlank()) {
+                    Spacer(GlanceModifier.height(3.dp))
+                    Text("— ${b.author}", style = TextStyle(color = p.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BlockStepPill(label: String, blockId: String, delta: Int, p: ResolvedPalette, secondary: Boolean) {
     Box(
         modifier = GlanceModifier
             .cornerRadius(99.dp)
-            .background(if (secondary) p.tileBg else p.accent)
+            .background(if (secondary) p.trackBg else p.accent)
             .clickable(
-                actionRunCallback<AdjustProgressAction>(
-                    actionParametersOf(WidgetActionKeys.PROGRESS_DELTA to delta)
+                actionRunCallback<AdjustBlockGaugeAction>(
+                    actionParametersOf(
+                        WidgetActionKeys.BLOCK_ID to blockId,
+                        WidgetActionKeys.PROGRESS_DELTA to delta
+                    )
                 )
             )
-            .padding(horizontal = 13.dp, vertical = 5.dp),
+            .padding(horizontal = 11.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             label,
             style = TextStyle(
                 color = if (secondary) p.onSurface else p.onAccent,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Bold
             ),
             maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun MetricBentoTemplate(
-    d: WidgetDesign,
-    p: ResolvedPalette,
-    compact: Boolean,
-    square: Boolean,
-    tall: Boolean
-) {
-    if (square) {
-        Column(
-            modifier = GlanceModifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                d.title.ifBlank { d.metricLabel },
-                style = TextStyle(color = p.onSurfaceMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                maxLines = 1
-            )
-            Spacer(GlanceModifier.height(4.dp))
-            Text(
-                d.metricValue.ifBlank { "—" },
-                style = TextStyle(color = p.accent, fontSize = 30.sp, fontWeight = FontWeight.Bold),
-                maxLines = 1
-            )
-            Spacer(GlanceModifier.height(4.dp))
-            Box(
-                modifier = GlanceModifier
-                    .cornerRadius(99.dp)
-                    .background(p.tileBg)
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
-            ) {
-                Text(
-                    d.metricLabel.ifBlank { d.lastUpdated.ifBlank { "Live" } },
-                    style = TextStyle(color = p.onSurface, fontSize = 10.sp),
-                    maxLines = 1
-                )
-            }
-        }
-        return
-    }
-
-    if (tall) {
-        Column(modifier = GlanceModifier.fillMaxWidth()) {
-            Text(
-                d.title.ifBlank { d.metricLabel },
-                style = TextStyle(color = p.onSurfaceMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium),
-                maxLines = 1
-            )
-            Text(
-                d.metricValue.ifBlank { "—" },
-                style = TextStyle(color = p.accent, fontSize = 40.sp, fontWeight = FontWeight.Bold),
-                maxLines = 1
-            )
-            if (d.metricLabel.isNotBlank()) {
-                Text(d.metricLabel, style = TextStyle(color = p.onSurface, fontSize = 12.sp), maxLines = 1)
-            }
-            if (d.sparkline.size >= 2) {
-                Spacer(GlanceModifier.height(10.dp))
-                val sparkBmp = WidgetVisuals.renderSparkline(d.sparkline, p.accentArgb, widthPx = 420, heightPx = 120)
-                Box(
-                    modifier = GlanceModifier
-                        .fillMaxWidth()
-                        .cornerRadius(14.dp)
-                        .background(p.tileBg)
-                        .padding(8.dp)
-                ) {
-                    Image(
-                        provider = ImageProvider(sparkBmp),
-                        contentDescription = "Trend",
-                        contentScale = ContentScale.Fit,
-                        modifier = GlanceModifier.fillMaxWidth().height(54.dp)
-                    )
-                }
-            } else if (d.subtitle.isNotBlank()) {
-                Spacer(GlanceModifier.height(6.dp))
-                Text(d.subtitle, style = TextStyle(color = p.onSurfaceMuted, fontSize = 11.sp), maxLines = 2)
-            }
-        }
-        return
-    }
-
-    Row(
-        modifier = GlanceModifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = GlanceModifier.defaultWeight()) {
-            Text(
-                d.title.ifBlank { d.metricLabel },
-                style = TextStyle(color = p.onSurfaceMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                maxLines = 1
-            )
-            Text(
-                d.metricValue.ifBlank { "—" },
-                style = TextStyle(
-                    color = p.accent,
-                    fontSize = if (compact) 24.sp else 36.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                maxLines = 1
-            )
-            if (d.metricLabel.isNotBlank() && !compact) {
-                Text(
-                    d.metricLabel,
-                    style = TextStyle(color = p.onSurface, fontSize = 11.sp),
-                    maxLines = 1
-                )
-            }
-        }
-        if (!compact && d.sparkline.size >= 2) {
-            Spacer(GlanceModifier.width(10.dp))
-            val sparkBmp = WidgetVisuals.renderSparkline(d.sparkline, p.accentArgb, widthPx = 280, heightPx = 96)
-            Image(
-                provider = ImageProvider(sparkBmp),
-                contentDescription = "Trend",
-                contentScale = ContentScale.Fit,
-                modifier = GlanceModifier.width(108.dp).height(46.dp)
-            )
-        }
-    }
-    if (!compact && d.subtitle.isNotBlank() && d.liveSource == WidgetDesign.LIVE_QUOTE) {
-        Spacer(GlanceModifier.height(4.dp))
-        Text(d.subtitle, style = TextStyle(color = p.onSurface, fontSize = 12.sp), maxLines = 2)
-    } else if (!compact && d.subtitle.isNotBlank()) {
-        Spacer(GlanceModifier.height(4.dp))
-        Text(d.subtitle, style = TextStyle(color = p.onSurfaceMuted, fontSize = 10.sp), maxLines = 1)
-    }
-}
-
-@Composable
-private fun ChecklistBentoTemplate(
-    d: WidgetDesign,
-    p: ResolvedPalette,
-    compact: Boolean,
-    square: Boolean,
-    tall: Boolean
-) {
-    Text(
-        d.title,
-        style = TextStyle(color = p.onSurface, fontSize = if (compact || square) 13.sp else 15.sp, fontWeight = FontWeight.Bold),
-        maxLines = 1
-    )
-    Spacer(GlanceModifier.height(5.dp))
-    val checked = d.normalizedChecked()
-    val maxRows = when {
-        compact -> 1
-        square -> 3
-        tall -> 5
-        else -> 3
-    }
-    d.items.take(maxRows).forEachIndexed { idx, label ->
-        val isDone = checked.getOrElse(idx) { false }
-        val iconBmp = WidgetVisuals.renderCheckIcon(
-            checked = isDone,
-            accentColor = p.accentArgb,
-            onAccentColor = p.onAccentArgb,
-            borderColor = p.mutedArgb
-        )
-        if (idx > 0) Spacer(GlanceModifier.height(4.dp))
-        Row(
-            modifier = GlanceModifier
-                .fillMaxWidth()
-                .cornerRadius(12.dp)
-                .background(p.tileBg)
-                .clickable(
-                    actionRunCallback<ToggleChecklistItemAction>(
-                        actionParametersOf(WidgetActionKeys.ITEM_INDEX to idx)
-                    )
-                )
-                .padding(horizontal = if (square) 7.dp else 9.dp, vertical = if (tall) 7.dp else 5.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Image(
-                provider = ImageProvider(iconBmp),
-                contentDescription = if (isDone) "Done" else "Not done",
-                modifier = GlanceModifier.width(16.dp).height(16.dp)
-            )
-            Spacer(GlanceModifier.width(7.dp))
-            Text(
-                label,
-                style = TextStyle(
-                    color = if (isDone) p.onSurfaceMuted else p.onSurface,
-                    fontSize = if (square) 10.sp else 12.sp,
-                    textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
-                ),
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun ClockBentoTemplate(
-    context: Context,
-    d: WidgetDesign,
-    p: ResolvedPalette,
-    compact: Boolean,
-    square: Boolean,
-    tall: Boolean
-) {
-    val views = RemoteViews(context.packageName, R.layout.widget_clock_live)
-    val today = LocalDate.now()
-    if (square) {
-        Column(
-            modifier = GlanceModifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            AndroidRemoteViews(remoteViews = views)
-            Text(
-                today.format(DateTimeFormatter.ofPattern("EEEE")),
-                style = TextStyle(color = p.onSurface, fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                maxLines = 1
-            )
-            if (d.subtitle.isNotBlank()) {
-                Spacer(GlanceModifier.height(5.dp))
-                Box(
-                    modifier = GlanceModifier
-                        .cornerRadius(99.dp)
-                        .background(p.tileBg)
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                ) {
-                    Text(d.subtitle, style = TextStyle(color = p.accent, fontSize = 10.sp), maxLines = 1)
-                }
-            }
-        }
-        return
-    }
-    if (tall) {
-        Column(modifier = GlanceModifier.fillMaxWidth()) {
-            AndroidRemoteViews(remoteViews = views)
-            Spacer(GlanceModifier.height(4.dp))
-            Text(
-                today.format(DateTimeFormatter.ofPattern("EEEE, d MMMM")),
-                style = TextStyle(color = p.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium),
-                maxLines = 1
-            )
-            if (d.subtitle.isNotBlank()) {
-                Spacer(GlanceModifier.height(10.dp))
-                Box(
-                    modifier = GlanceModifier
-                        .fillMaxWidth()
-                        .cornerRadius(14.dp)
-                        .background(p.tileBg)
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    Text(d.subtitle, style = TextStyle(color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium), maxLines = 2)
-                }
-            }
-        }
-        return
-    }
-    Row(
-        modifier = GlanceModifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = GlanceModifier.defaultWeight()) {
-            AndroidRemoteViews(remoteViews = views)
-            Text(
-                today.format(DateTimeFormatter.ofPattern("EEEE, d MMM")),
-                style = TextStyle(color = p.onSurface, fontSize = if (compact) 11.sp else 12.sp, fontWeight = FontWeight.Medium),
-                maxLines = 1
-            )
-        }
-        if (!compact && d.subtitle.isNotBlank()) {
-            Box(
-                modifier = GlanceModifier
-                    .cornerRadius(14.dp)
-                    .background(p.tileBg)
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    d.subtitle,
-                    style = TextStyle(color = p.accent, fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                    maxLines = 2
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CalendarBentoTemplate(
-    d: WidgetDesign,
-    p: ResolvedPalette,
-    compact: Boolean,
-    square: Boolean,
-    tall: Boolean
-) {
-    val today = LocalDate.now()
-    if (square) {
-        Column(
-            modifier = GlanceModifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(
-                modifier = GlanceModifier
-                    .cornerRadius(16.dp)
-                    .background(p.accent)
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        today.format(DateTimeFormatter.ofPattern("EEE")).uppercase(),
-                        style = TextStyle(color = p.onAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    )
-                    Text(
-                        today.dayOfMonth.toString(),
-                        style = TextStyle(color = p.onAccent, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                    )
-                }
-            }
-            Spacer(GlanceModifier.height(6.dp))
-            Box(
-                modifier = GlanceModifier
-                    .fillMaxWidth()
-                    .cornerRadius(10.dp)
-                    .background(p.tileBg)
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    d.items.firstOrNull() ?: d.subtitle.ifBlank { today.format(DateTimeFormatter.ofPattern("MMMM yyyy")) },
-                    style = TextStyle(color = p.onSurface, fontSize = 10.sp),
-                    maxLines = 1
-                )
-            }
-        }
-        return
-    }
-    Row(
-        modifier = GlanceModifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = GlanceModifier
-                .cornerRadius(16.dp)
-                .background(p.accent)
-                .padding(horizontal = if (tall) 16.dp else 12.dp, vertical = if (tall) 10.dp else 8.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    today.format(DateTimeFormatter.ofPattern("EEE")).uppercase(),
-                    style = TextStyle(color = p.onAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                )
-                Text(
-                    today.dayOfMonth.toString(),
-                    style = TextStyle(color = p.onAccent, fontSize = if (compact) 20.sp else if (tall) 30.sp else 26.sp, fontWeight = FontWeight.Bold)
-                )
-            }
-        }
-        Spacer(GlanceModifier.width(10.dp))
-        Column(modifier = GlanceModifier.defaultWeight()) {
-            val maxItems = if (compact) 1 else if (tall) 4 else 2
-            d.items.take(maxItems).forEachIndexed { idx, item ->
-                if (idx > 0) Spacer(GlanceModifier.height(4.dp))
-                Box(
-                    modifier = GlanceModifier
-                        .fillMaxWidth()
-                        .cornerRadius(10.dp)
-                        .background(p.tileBg)
-                        .padding(horizontal = 8.dp, vertical = if (tall) 7.dp else 5.dp)
-                ) {
-                    Text(item, style = TextStyle(color = p.onSurface, fontSize = if (tall) 12.sp else 11.sp), maxLines = 1)
-                }
-            }
-            if (d.items.isEmpty()) {
-                Text(
-                    today.format(DateTimeFormatter.ofPattern("MMMM yyyy")),
-                    style = TextStyle(color = p.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                )
-                Text(
-                    d.subtitle.ifBlank { "No events added yet" },
-                    style = TextStyle(color = p.onSurfaceMuted, fontSize = 11.sp),
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ShortcutsBentoTemplate(
-    context: Context,
-    d: WidgetDesign,
-    p: ResolvedPalette,
-    fallbackIntent: Intent,
-    wide: Boolean,
-    square: Boolean,
-    tall: Boolean
-) {
-    Text(
-        d.title,
-        style = TextStyle(color = p.onSurface, fontSize = if (square) 13.sp else 14.sp, fontWeight = FontWeight.Bold),
-        maxLines = 1
-    )
-    Spacer(GlanceModifier.height(7.dp))
-    val list = d.actions.ifEmpty { listOf(WidgetAction(d.buttonLabel, d.url)) }.take(if (square) 2 else 4)
-    val rows = if (square) list.map { listOf(it) } else if (wide && list.size > 2) list.chunked(2) else listOf(list)
-    rows.forEachIndexed { rIdx, rowItems ->
-        if (rIdx > 0) Spacer(GlanceModifier.height(6.dp))
-        Row(modifier = GlanceModifier.fillMaxWidth()) {
-            rowItems.forEachIndexed { cIdx, action ->
-                if (cIdx > 0) Spacer(GlanceModifier.width(6.dp))
-                val intent = if (action.url.isNotBlank()) {
-                    LinkLauncher.buildLaunchIntent(
-                        context = context,
-                        rawUrl = action.url,
-                        openMode = d.openMode,
-                        targetPackage = d.targetPackage
-                    )
-                } else {
-                    fallbackIntent
-                }
-                Box(
-                    modifier = GlanceModifier
-                        .defaultWeight()
-                        .cornerRadius(14.dp)
-                        .background(if (rIdx == 0 && cIdx == 0) p.accent else p.tileBg)
-                        .clickable(actionStartActivity(intent))
-                        .padding(horizontal = 12.dp, vertical = if (tall) 13.dp else 9.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    Text(
-                        "${action.label} ↗",
-                        style = TextStyle(
-                            color = if (rIdx == 0 && cIdx == 0) p.onAccent else p.onSurface,
-                            fontSize = if (tall) 13.sp else 12.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MediaTemplate(
-    d: WidgetDesign,
-    bitmap: Bitmap?,
-    p: ResolvedPalette,
-    compact: Boolean,
-    square: Boolean,
-    tall: Boolean
-) {
-    if (square) {
-        Column(
-            modifier = GlanceModifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            if (bitmap != null) {
-                Image(
-                    provider = ImageProvider(bitmap),
-                    contentDescription = d.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = GlanceModifier.width(64.dp).height(64.dp).cornerRadius(14.dp)
-                )
-                Spacer(GlanceModifier.height(6.dp))
-            }
-            Text(d.title, style = TextStyle(color = p.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold), maxLines = 1)
-        }
-        return
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        if (bitmap != null) {
-            val dim = if (compact) 44.dp else if (tall) 88.dp else 62.dp
-            Image(
-                provider = ImageProvider(bitmap),
-                contentDescription = d.title,
-                contentScale = ContentScale.Crop,
-                modifier = GlanceModifier.width(dim).height(dim).cornerRadius(14.dp)
-            )
-            Spacer(GlanceModifier.width(12.dp))
-        }
-        Column {
-            Text(d.title, style = TextStyle(color = p.onSurface, fontSize = if (tall) 18.sp else 15.sp, fontWeight = FontWeight.Bold), maxLines = 1)
-            if (d.subtitle.isNotBlank()) {
-                Text(d.subtitle, style = TextStyle(color = p.onSurfaceMuted, fontSize = 11.sp), maxLines = if (tall) 3 else 2)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ImageTemplate(
-    d: WidgetDesign,
-    bitmap: Bitmap?,
-    p: ResolvedPalette,
-    compact: Boolean,
-    square: Boolean,
-    tall: Boolean
-) {
-    if (bitmap != null && !compact) {
-        Image(
-            provider = ImageProvider(bitmap),
-            contentDescription = d.title,
-            contentScale = ContentScale.Crop,
-            modifier = GlanceModifier
-                .fillMaxWidth()
-                .height(if (tall) 128.dp else if (square) 78.dp else 72.dp)
-                .cornerRadius(16.dp)
-        )
-        Spacer(GlanceModifier.height(6.dp))
-    }
-    Text(d.title, style = TextStyle(color = p.onSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold), maxLines = 1)
-    if (d.subtitle.isNotBlank()) {
-        Text(d.subtitle, style = TextStyle(color = p.onSurfaceMuted, fontSize = 11.sp), maxLines = 1)
-    }
-}
-
-@Composable
-private fun TextTemplate(
-    d: WidgetDesign,
-    p: ResolvedPalette,
-    compact: Boolean,
-    square: Boolean,
-    tall: Boolean
-) {
-    Text(
-        d.title,
-        style = TextStyle(
-            color = p.onSurface,
-            fontSize = if (compact) 15.sp else if (square) 16.sp else if (tall) 22.sp else 19.sp,
-            fontWeight = FontWeight.Bold
-        ),
-        maxLines = if (tall) 3 else 2
-    )
-    if (d.subtitle.isNotBlank()) {
-        Spacer(GlanceModifier.height(3.dp))
-        Text(
-            d.subtitle,
-            style = TextStyle(color = p.onSurfaceMuted, fontSize = if (compact) 11.sp else 12.sp),
-            maxLines = if (compact) 1 else if (tall) 3 else 2
         )
     }
 }

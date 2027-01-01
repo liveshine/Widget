@@ -3,6 +3,7 @@ import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import {
   AlertCircle,
   AppWindow,
+  ArrowLeft,
   BatteryMedium,
   CalendarDays,
   Camera,
@@ -30,6 +31,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Shuffle,
   Signal,
   SlidersHorizontal,
   Smartphone,
@@ -38,6 +40,7 @@ import {
   Trash2,
   Wifi,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   contrastRatio,
@@ -47,22 +50,26 @@ import {
 } from '../utils/materialTheme';
 import {
   applyCustomProperty,
+  CREATIVE_SPARKS,
   describeLinkTarget,
+  effectiveBlocks,
   effectiveCustomProps,
   isSafeTargetUri,
   isSafeWebUrl,
+  LAYOUT_MODES,
   LIVE_SOURCES,
   normalizeTargetUri,
   OPEN_MODES,
   SIMULATED_INSTALLED_APPS,
-  TEMPLATE_CATALOG,
-  VISUAL_STYLES,
+  SURFACE_FINISHES,
+  visualStyleForFinish,
   type CornerStyle,
+  type CreativeSpark,
   type CustomProperty,
-  type LiveSource,
+  type InstalledAppPreset,
+  type LayoutMode,
   type OpenMode,
-  type TemplateHint,
-  type VisualStyle,
+  type SurfaceFinish,
   type WidgetDesign,
   type WidgetSize,
 } from '../utils/widgetSchema';
@@ -87,6 +94,7 @@ interface AndroidAppPreviewProps {
   onUpdateWidgetById: (id: string, patch: Partial<WidgetDesign>) => void;
   onDuplicateWidget: (design: WidgetDesign) => void;
   onDeleteFromLibrary: (id: string) => void;
+  onClearLibrary: () => void;
   onRestoreExamples: () => void;
   onGenerated: (design: WidgetDesign) => void;
   onOpenRepoFiles: () => void;
@@ -104,62 +112,6 @@ const DOCK_ICONS = [
   { label: 'Mail', Icon: Mail },
   { label: 'Calendar', Icon: CalendarDays },
   { label: 'Camera', Icon: Camera },
-];
-
-const PROMPT_GOALS: {
-  label: string;
-  kind: TemplateHint;
-  visualStyle: VisualStyle;
-  liveSource?: LiveSource;
-  base: string;
-  url?: string;
-  openMode?: OpenMode;
-  targetPackage?: string;
-  targetAppName?: string;
-}[] = [
-  {
-    label: 'Habit ring',
-    kind: 'progress',
-    visualStyle: 'bento',
-    base: 'Create an interactive Bento habit ring widget targeting 8 glasses a day, starting at 5/8 with +1/−1 step buttons',
-  },
-  {
-    label: 'Checklist',
-    kind: 'list',
-    visualStyle: 'bento',
-    base: 'Create an interactive Bento checklist widget with 4 concise checkable daily tasks and a clear completion counter',
-  },
-  {
-    label: 'Browser link',
-    kind: 'actions',
-    visualStyle: 'glass',
-    url: 'https://m.youtube.com/playlist?list=PL5gsV-G4Fh3TJ5KagqmpRfrocLKYMrpfu',
-    openMode: 'browser',
-    base: 'Styled shortcut card for this YouTube playlist that always opens inside my default web browser',
-  },
-  {
-    label: 'App shortcut',
-    kind: 'media',
-    visualStyle: 'bold',
-    url: 'spotify:collection:tracks',
-    openMode: 'app',
-    targetPackage: 'com.spotify.music',
-    targetAppName: 'Spotify',
-    base: 'Styled media card opening Spotify directly to my Liked Songs',
-  },
-  {
-    label: 'Live weather',
-    kind: 'metric',
-    visualStyle: 'glass',
-    liveSource: 'weather',
-    base: 'Create a glassmorphic live weather metric widget for London with Open-Meteo temperature and sparkline trend',
-  },
-  {
-    label: 'Calm clock',
-    kind: 'clock',
-    visualStyle: 'minimal',
-    base: 'Create a calm minimal Bento digital clock widget with focus chip "Deep work window"',
-  },
 ];
 
 const COLOR_PRESETS = [
@@ -249,6 +201,7 @@ export function AndroidAppPreview({
   onUpdateWidgetById,
   onDuplicateWidget,
   onDeleteFromLibrary,
+  onClearLibrary,
   onRestoreExamples,
   onGenerated,
   onOpenRepoFiles,
@@ -268,11 +221,13 @@ export function AndroidAppPreview({
   const [draftOpenMode, setDraftOpenMode] = useState<OpenMode>('auto');
   const [draftTargetPackage, setDraftTargetPackage] = useState('');
   const [draftTargetAppName, setDraftTargetAppName] = useState('');
+  const [draftTargetActivity, setDraftTargetActivity] = useState('');
+  const [draftTargetShortcutLabel, setDraftTargetShortcutLabel] = useState('');
   const [promptInput, setPromptInput] = useState('');
-  const [templateHint, setTemplateHint] = useState<TemplateHint>('auto');
-  const [draftVisualStyle, setDraftVisualStyle] = useState<VisualStyle | 'auto'>('auto');
+  const [draftLayoutHint, setDraftLayoutHint] = useState<LayoutMode | 'auto'>('auto');
+  const [draftFinishHint, setDraftFinishHint] = useState<SurfaceFinish | 'auto'>('auto');
   const [draftSizePreset, setDraftSizePreset] = useState<WidgetSize>(design.sizePreset || '4x2');
-  const [draftColorMode, setDraftColorMode] = useState<'dynamic' | 'ai'>('dynamic');
+  const [draftColorMode, setDraftColorMode] = useState<'dynamic' | 'ai'>('ai');
   const [draftImageUrl, setDraftImageUrl] = useState('');
   const [promptGoal, setPromptGoal] = useState<string | null>(null);
   const [showMoreOptions, setShowMoreOptions] = useState(false);
@@ -282,6 +237,8 @@ export function AndroidAppPreview({
 
   // Installed app & deep-link picker modal state ('create' | 'editor' | 'inspector' | null)
   const [appPickerTarget, setAppPickerTarget] = useState<'create' | 'editor' | 'inspector' | null>(null);
+  const [appPickerTab, setAppPickerTab] = useState<'apps' | 'shortcuts'>('apps');
+  const [inspectingApp, setInspectingApp] = useState<InstalledAppPreset | null>(null);
   const [appSearch, setAppSearch] = useState('');
   const [customPkgInput, setCustomPkgInput] = useState('');
   const [homeLaunchToast, setHomeLaunchToast] = useState<{
@@ -289,8 +246,10 @@ export function AndroidAppPreview({
     destination: string;
   } | null>(null);
 
-  // Per-widget AI-only editor inside Library tab mirroring MainActivity.kt LibraryScreen
+  // Per-widget editor inside Library tab + collapsible generic appearance drawers
   const [editingDraft, setEditingDraft] = useState<WidgetDesign | null>(null);
+  const [showLibraryAppearance, setShowLibraryAppearance] = useState(false);
+  const [showInspectorAppearance, setShowInspectorAppearance] = useState(false);
 
   // Selectable AI model & reasoning effort (persisted locally)
   const [selectedModel, setSelectedModel] = useState<WebModelId>(() => {
@@ -302,7 +261,7 @@ export function AndroidAppPreview({
     } catch {
       // ignore
     }
-    return 'gemini-helium';
+    return 'gemini-3.5-flash-lite';
   });
   const [selectedEffort, setSelectedEffort] = useState<WebEffortId>(() => {
     try {
@@ -457,6 +416,8 @@ export function AndroidAppPreview({
           : safeUrl
             ? `Styled link widget for ${safeUrl}`
             : 'Clean Material 3 Bento widget.');
+    const effectiveVisualHint =
+      draftFinishHint === 'auto' ? 'auto' : visualStyleForFinish(draftFinishHint);
     setGenerating(true);
     try {
       const resp = await fetch('/api/generate-widget', {
@@ -465,11 +426,14 @@ export function AndroidAppPreview({
         body: JSON.stringify({
           instruction: effectivePrompt,
           url: safeUrl,
-          templateHint,
-          visualStyle: draftVisualStyle,
+          layoutHint: draftLayoutHint,
+          finishHint: draftFinishHint,
+          visualStyle: effectiveVisualHint,
           openMode: draftOpenMode,
           targetPackage: draftTargetPackage,
           targetAppName: draftTargetAppName,
+          targetActivity: draftTargetActivity,
+          targetShortcutLabel: draftTargetShortcutLabel,
           sizePreset: draftSizePreset,
           colorMode: draftColorMode,
           darkTheme: scheme.dark,
@@ -485,18 +449,28 @@ export function AndroidAppPreview({
         return;
       }
       const generatedDesign = data.design as WidgetDesign;
+      const resolvedFinish =
+        draftFinishHint !== 'auto'
+          ? draftFinishHint
+          : generatedDesign.surfaceFinish || 'layered-bento';
+      const resolvedLayout =
+        draftLayoutHint !== 'auto'
+          ? draftLayoutHint
+          : generatedDesign.layoutMode || 'bento-mosaic';
       const created: WidgetDesign = {
         ...generatedDesign,
         url: safeUrl || generatedDesign.url || '',
         openMode: draftOpenMode !== 'auto' ? draftOpenMode : generatedDesign.openMode || 'auto',
         targetPackage: draftTargetPackage || generatedDesign.targetPackage || '',
         targetAppName: draftTargetAppName || generatedDesign.targetAppName || '',
+        targetActivity: draftTargetActivity || generatedDesign.targetActivity || '',
+        targetShortcutLabel:
+          draftTargetShortcutLabel || generatedDesign.targetShortcutLabel || '',
         createdByAi: true,
         sizePreset: draftSizePreset,
-        visualStyle:
-          draftVisualStyle !== 'auto'
-            ? draftVisualStyle
-            : generatedDesign.visualStyle || 'bento',
+        layoutMode: resolvedLayout,
+        surfaceFinish: resolvedFinish,
+        visualStyle: visualStyleForFinish(resolvedFinish),
         imageUrl: generatedDesign.imageUrl || draftImageUrl || '',
       };
       onGenerated(created);
@@ -611,14 +585,45 @@ export function AndroidAppPreview({
     }
   };
 
+  const applyCreativeSpark = (spark: CreativeSpark) => {
+    setPromptGoal(spark.id);
+    setPromptInput(spark.prompt);
+    setDraftLayoutHint(spark.layoutHint ?? 'auto');
+    setDraftFinishHint(spark.finishHint ?? 'auto');
+    setUrlInput(spark.url ?? '');
+    setDraftOpenMode(spark.openMode ?? 'auto');
+    setDraftTargetPackage(spark.targetPackage ?? '');
+    setDraftTargetAppName(spark.targetAppName ?? '');
+    setDraftTargetActivity(spark.targetActivity ?? '');
+    setDraftTargetShortcutLabel(spark.targetShortcutLabel ?? '');
+  };
+
+  const handleSurpriseSpark = () => {
+    const pool = CREATIVE_SPARKS.filter((s) => s.id !== promptGoal);
+    const pick = pool[Math.floor(Math.random() * pool.length)] ?? CREATIVE_SPARKS[0];
+    applyCreativeSpark(pick);
+    showPhoneToast(`Loaded idea: ${pick.label}`);
+  };
+
   const handleOpenEditor = (item: WidgetDesign) => {
+    setShowLibraryAppearance(false);
     setEditingDraft({
       ...item,
       items: [...item.items],
       checkedItems: [...(item.checkedItems ?? [])],
       sparkline: [...(item.sparkline ?? [])],
       actions: (item.actions ?? []).map((a) => ({ ...a })),
-      customProps: item.customProps ? item.customProps.map((p) => ({ ...p, options: p.options ? [...p.options] : undefined })) : undefined,
+      blocks: (item.blocks ?? []).map((b) => ({
+        ...b,
+        days: b.days?.map((d) => ({ ...d })),
+        items: b.items?.map((r) => ({ ...r })),
+        points: b.points ? [...b.points] : undefined,
+        entries: b.entries ? [...b.entries] : undefined,
+        tiles: b.tiles?.map((t) => ({ ...t })),
+      })),
+      customProps: item.customProps
+        ? item.customProps.map((p) => ({ ...p, options: p.options ? [...p.options] : undefined }))
+        : undefined,
     });
   };
 
@@ -633,6 +638,8 @@ export function AndroidAppPreview({
       openMode: editingDraft.openMode || 'auto',
       targetPackage: editingDraft.targetPackage || '',
       targetAppName: editingDraft.targetAppName || '',
+      targetActivity: editingDraft.targetActivity || '',
+      targetShortcutLabel: editingDraft.targetShortcutLabel || '',
       eyebrow: editingDraft.eyebrow,
       buttonLabel: editingDraft.buttonLabel,
       title: editingDraft.title,
@@ -646,6 +653,11 @@ export function AndroidAppPreview({
       metricLabel: editingDraft.metricLabel,
       items: editingDraft.items,
       checkedItems: syncedChecked,
+      sparkline: editingDraft.sparkline,
+      actions: editingDraft.actions,
+      blocks: editingDraft.blocks,
+      layoutMode: editingDraft.layoutMode,
+      surfaceFinish: editingDraft.surfaceFinish,
       visualStyle: editingDraft.visualStyle,
       liveSource: editingDraft.liveSource,
       liveCity: editingDraft.liveCity,
@@ -663,68 +675,114 @@ export function AndroidAppPreview({
     showPhoneToast(`Saved ${editingDraft.title}`);
   };
 
-  const applySelectedApp = (pkg: string, appName: string, exampleUri?: string) => {
+  const applySelectedApp = (
+    pkg: string,
+    appName: string,
+    options?: { activityName?: string; shortcutLabel?: string; shortcutUri?: string }
+  ) => {
+    const activity = options?.activityName || '';
+    const shortcutLabel = options?.shortcutLabel || '';
+    const exampleUri = options?.shortcutUri;
     if (appPickerTarget === 'create') {
       setDraftTargetPackage(pkg);
       setDraftTargetAppName(appName);
-      if (exampleUri && !urlInput.trim()) setUrlInput(exampleUri);
-      if (pkg && draftOpenMode === 'auto') setDraftOpenMode('app');
-      if (!pkg && draftOpenMode === 'app' && isSafeWebUrl(normalizeTargetUri(urlInput))) {
+      setDraftTargetActivity(activity);
+      setDraftTargetShortcutLabel(shortcutLabel);
+      if (exampleUri && (!urlInput.trim() || exampleUri.startsWith('intent:'))) {
+        setUrlInput(exampleUri);
+      } else if (!pkg && !activity && urlInput.startsWith('intent:')) {
+        setUrlInput('');
+      }
+      if ((pkg || activity) && draftOpenMode === 'auto') setDraftOpenMode('app');
+      if (!pkg && !activity && draftOpenMode === 'app' && isSafeWebUrl(normalizeTargetUri(urlInput))) {
         setDraftOpenMode('auto');
       }
     } else if (appPickerTarget === 'editor' && editingDraft) {
-      const nextUrl = exampleUri && !editingDraft.url.trim() ? exampleUri : editingDraft.url;
+      const nextUrl =
+        exampleUri && (!editingDraft.url.trim() || exampleUri.startsWith('intent:'))
+          ? exampleUri
+          : !pkg && !activity && editingDraft.url.startsWith('intent:')
+            ? ''
+            : editingDraft.url;
       const nextMode: OpenMode =
-        pkg && (editingDraft.openMode || 'auto') === 'auto'
+        (pkg || activity) && (editingDraft.openMode || 'auto') === 'auto'
           ? 'app'
-          : !pkg && editingDraft.openMode === 'app' && isSafeWebUrl(normalizeTargetUri(nextUrl))
+          : !pkg && !activity && editingDraft.openMode === 'app' && isSafeWebUrl(normalizeTargetUri(nextUrl))
             ? 'auto'
             : editingDraft.openMode || 'auto';
       setEditingDraft({
         ...editingDraft,
         targetPackage: pkg,
         targetAppName: appName,
+        targetActivity: activity,
+        targetShortcutLabel: shortcutLabel,
         url: nextUrl,
         openMode: nextMode,
       });
     } else if (appPickerTarget === 'inspector') {
-      const nextUrl = exampleUri && !design.url.trim() ? exampleUri : design.url;
+      const nextUrl =
+        exampleUri && (!design.url.trim() || exampleUri.startsWith('intent:'))
+          ? exampleUri
+          : !pkg && !activity && design.url.startsWith('intent:')
+            ? ''
+            : design.url;
       const nextMode: OpenMode =
-        pkg && (design.openMode || 'auto') === 'auto'
+        (pkg || activity) && (design.openMode || 'auto') === 'auto'
           ? 'app'
-          : !pkg && design.openMode === 'app' && isSafeWebUrl(normalizeTargetUri(nextUrl))
+          : !pkg && !activity && design.openMode === 'app' && isSafeWebUrl(normalizeTargetUri(nextUrl))
             ? 'auto'
             : design.openMode || 'auto';
       onUpdateDesign({
         targetPackage: pkg,
         targetAppName: appName,
+        targetActivity: activity,
+        targetShortcutLabel: shortcutLabel,
         url: nextUrl,
         openMode: nextMode,
       });
     }
     setAppPickerTarget(null);
+    setInspectingApp(null);
     setAppSearch('');
     setCustomPkgInput('');
   };
 
-  const handleLaunchWidget = (target: WidgetDesign, overrideUrl?: string) => {
+  const handleLaunchWidget = (
+    target: WidgetDesign,
+    overrideUrl?: string,
+    overridePackage?: string,
+    overrideActivity?: string
+  ) => {
     const dest = normalizeTargetUri(overrideUrl ?? target.url);
-    const appLabel = (target.targetAppName || target.targetPackage || '').trim();
-    if (!dest && !appLabel) {
-      showPhoneToast('Add a link or installed app in Edit to enable tap launch.');
+    const pkg = (overridePackage || target.targetPackage || '').trim();
+    const appLabel = (overridePackage ? overridePackage : target.targetAppName || pkg).trim();
+    const act = (overrideActivity || target.targetActivity || '').trim();
+    const screenLabel = (
+      (!overrideActivity ? target.targetShortcutLabel : '') ||
+      (act ? act.split('.').pop()?.split('$').pop() || '' : '')
+    ).trim();
+    if (!dest && !appLabel && !act) {
+      showPhoneToast('Add a link, installed app, or in-app shortcut in Edit to enable tap launch.');
       return;
     }
     let modeLabel = 'Android Intent';
     if (target.openMode === 'browser' && isSafeWebUrl(dest)) {
       modeLabel = 'Default browser (bypasses app hijack)';
+    } else if (act && (!dest || target.openMode === 'app')) {
+      modeLabel = `Opening screen inside ${appLabel || 'app'}${screenLabel ? `: ${screenLabel}` : ''}`;
     } else if (appLabel) {
-      modeLabel = dest
-        ? `Opening ${appLabel} (${target.targetPackage})`
-        : `Launching ${appLabel}`;
+      modeLabel = screenLabel
+        ? `In-app shortcut: ${appLabel} · ${screenLabel}`
+        : dest
+          ? `Opening ${appLabel} (${pkg})`
+          : `Launching ${appLabel}`;
     } else if (dest) {
       modeLabel = isSafeWebUrl(dest) ? 'Opening link (Auto)' : 'Opening deep link';
     }
-    const destination = dest || appLabel;
+    const destination =
+      act && (!dest || target.openMode === 'app')
+        ? `${pkg ? `${pkg} / ` : ''}${act.split('.').pop()}`
+        : dest || appLabel;
     setHomeLaunchToast({ mode: modeLabel, destination });
     showPhoneToast(`${modeLabel} · ${destination}`);
     window.setTimeout(() => {
@@ -734,6 +792,22 @@ export function AndroidAppPreview({
 
   const QUICK_PROP_COLORS = ['#A5D0BC', '#A9BAFA', '#E8AE96', '#EBC475', '#3B6352', '#F28B82'];
 
+  const resolvePropStep = (
+    target: WidgetDesign,
+    propKey: string,
+    delta: number
+  ): string => {
+    const curProp = effectiveCustomProps(target).find((p) => p.key === propKey);
+    const curNum = Number.isFinite(Number(curProp?.value))
+      ? Math.round(Number(curProp?.value))
+      : 0;
+    if (curProp?.propKey === 'offsetMinutes') {
+      return String(Math.max(-720, Math.min(840, curNum + delta * 30)));
+    }
+    const minVal = curProp?.propKey === 'target' || curProp?.propKey === 'step' ? 1 : 0;
+    return String(Math.max(minVal, curNum + delta));
+  };
+
   const renderCustomPropsEditor = (
     target: WidgetDesign,
     onSetProp: (propKey: string, nextValue: string) => void,
@@ -741,30 +815,29 @@ export function AndroidAppPreview({
   ) => {
     const propsList: CustomProperty[] = effectiveCustomProps(target);
     if (propsList.length === 0) return null;
-    const isAiProps = Boolean(target.createdByAi && target.customProps && target.customProps.length > 0);
     const isPhone = variant === 'phone';
     return (
       <div
         data-testid={isPhone ? 'apk-custom-props-section' : 'inspector-custom-props-section'}
         className={
           isPhone
-            ? 'flex flex-col gap-2.5 rounded-2xl p-2.5'
-            : 'flex flex-col gap-2.5 rounded-2xl border border-m3-outline-variant/60 bg-m3-surface p-3.5 sm:col-span-2'
+            ? 'flex flex-col gap-2.5 rounded-2xl p-3'
+            : 'flex flex-col gap-3 rounded-2xl border border-m3-outline-variant/60 bg-m3-surface p-3.5 sm:col-span-2'
         }
-        style={isPhone ? { backgroundColor: `${scheme.surfaceHigh}99` } : undefined}
+        style={isPhone ? { backgroundColor: `${scheme.surfaceHigh}A6` } : undefined}
       >
         <div className="flex items-center justify-between gap-2">
           <span
-            className={isPhone ? 'text-[10px] font-semibold' : 'text-[11px] font-semibold text-m3-primary'}
+            className={isPhone ? 'text-[11px] font-semibold' : 'text-xs font-semibold text-m3-primary'}
             style={isPhone ? { color: scheme.primary } : undefined}
           >
-            {isAiProps ? 'Widget properties (AI)' : 'Widget properties'}
+            Widget entries
           </span>
           <span
             className={isPhone ? 'text-[9px]' : 'text-[10px] text-m3-on-surface-variant'}
             style={isPhone ? { color: scheme.onSurfaceVariant } : undefined}
           >
-            Editable offline
+            Unique to this widget
           </span>
         </div>
         <div className="flex flex-col gap-2.5">
@@ -926,6 +999,54 @@ export function AndroidAppPreview({
                 </div>
               );
             }
+            if (prop.type === 'date') {
+              return (
+                <label key={prop.key} className="flex flex-col gap-1">
+                  <span
+                    className={isPhone ? 'text-[10px] font-medium' : 'text-[11px] font-medium text-m3-on-surface-variant'}
+                    style={isPhone ? { color: scheme.onSurfaceVariant } : undefined}
+                  >
+                    {prop.label}
+                  </span>
+                  <input
+                    type="date"
+                    data-testid={`${isPhone ? 'apk' : 'inspector'}-prop-${prop.key}`}
+                    value={/^\d{4}-\d{2}-\d{2}$/.test(prop.value) ? prop.value : ''}
+                    onChange={(e) => onSetProp(prop.key, e.target.value)}
+                    className={
+                      isPhone
+                        ? 'h-8 rounded-xl px-2.5 text-[11px] outline-none'
+                        : 'h-9 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary'
+                    }
+                    style={isPhone ? { backgroundColor: scheme.surfaceHigh, color: scheme.onSurface } : undefined}
+                  />
+                </label>
+              );
+            }
+            if (prop.type === 'multiline') {
+              return (
+                <label key={prop.key} className="flex flex-col gap-1">
+                  <span
+                    className={isPhone ? 'text-[10px] font-medium' : 'text-[11px] font-medium text-m3-on-surface-variant'}
+                    style={isPhone ? { color: scheme.onSurfaceVariant } : undefined}
+                  >
+                    {prop.label}
+                  </span>
+                  <textarea
+                    rows={3}
+                    data-testid={`${isPhone ? 'apk' : 'inspector'}-prop-${prop.key}`}
+                    value={prop.value}
+                    onChange={(e) => onSetProp(prop.key, e.target.value.slice(0, 600))}
+                    className={
+                      isPhone
+                        ? 'resize-y rounded-xl px-2.5 py-2 text-[11px] leading-snug outline-none'
+                        : 'resize-y rounded-xl border border-m3-outline-variant bg-m3-surface px-3 py-2 text-xs leading-snug text-m3-on-surface outline-none focus:border-m3-primary'
+                    }
+                    style={isPhone ? { backgroundColor: scheme.surfaceHigh, color: scheme.onSurface } : undefined}
+                  />
+                </label>
+              );
+            }
             return (
               <label key={prop.key} className="flex flex-col gap-1">
                 <span
@@ -938,7 +1059,7 @@ export function AndroidAppPreview({
                   type="text"
                   data-testid={`${isPhone ? 'apk' : 'inspector'}-prop-${prop.key}`}
                   value={prop.value}
-                  onChange={(e) => onSetProp(prop.key, e.target.value.slice(0, 96))}
+                  onChange={(e) => onSetProp(prop.key, e.target.value.slice(0, 120))}
                   className={
                     isPhone
                       ? 'h-8 rounded-xl px-2.5 text-[11px] outline-none'
@@ -960,12 +1081,14 @@ export function AndroidAppPreview({
       return;
     }
     onUpdateDesign({
+      blocks: updated.blocks,
       currentValue: updated.currentValue,
       targetValue: updated.targetValue,
       stepSize: updated.stepSize,
       progressPercent: updated.progressPercent,
       metricValue: updated.metricValue,
       metricLabel: updated.metricLabel,
+      items: updated.items,
       checkedItems: updated.checkedItems,
     });
   };
@@ -983,10 +1106,36 @@ export function AndroidAppPreview({
       if (!res.ok || !data?.patch) {
         throw new Error(data?.error || 'Could not sync live feed.');
       }
+      const p = data.patch as Partial<WidgetDesign>;
+      const updatedBlocks = (target.blocks ?? []).map((blk) => {
+        if (blk.type === 'hero_stat' && p.metricValue) {
+          return {
+            ...blk,
+            label: target.liveSource === 'weather' && p.title ? p.title : blk.label,
+            value: p.metricValue,
+            caption: p.metricLabel || blk.caption,
+          };
+        }
+        if (blk.type === 'sparkline' && Array.isArray(p.sparkline) && p.sparkline.length >= 2) {
+          return { ...blk, points: p.sparkline };
+        }
+        if (blk.type === 'quote_note' && p.subtitle) {
+          return {
+            ...blk,
+            text: p.subtitle.replace(/^"|"$/g, ''),
+            author: p.title || blk.author,
+          };
+        }
+        return blk;
+      });
+      const mergedPatch: Partial<WidgetDesign> = {
+        ...p,
+        ...(updatedBlocks.length > 0 ? { blocks: updatedBlocks } : {}),
+      };
       if (editingDraft && editingDraft.id === target.id) {
-        setEditingDraft({ ...editingDraft, ...data.patch });
+        setEditingDraft({ ...editingDraft, ...mergedPatch });
       } else {
-        onUpdateWidgetById(target.id, data.patch);
+        onUpdateWidgetById(target.id, mergedPatch);
       }
       showPhoneToast(`Synced ${data.patch.title || target.title}`);
     } catch (err) {
@@ -1235,41 +1384,47 @@ export function AndroidAppPreview({
                           </div>
                         )}
 
-                        {/* Clean 3-step AI Widget Composer (No preview, no Customize button) */}
-                        <div className="px-0.5 pt-1">
-                          <h2
-                            className="font-display text-[19px] font-semibold tracking-tight"
-                            style={{ color: scheme.onSurface }}
+                        {/* Creative Sparks + Surprise Idea header */}
+                        <div className="flex items-start justify-between gap-2 px-0.5 pt-1">
+                          <div>
+                            <h2
+                              className="font-display text-[19px] font-semibold tracking-tight"
+                              style={{ color: scheme.onSurface }}
+                            >
+                              New AI widget
+                            </h2>
+                            <p
+                              className="mt-0.5 text-[11px] leading-snug"
+                              style={{ color: scheme.onSurfaceVariant }}
+                            >
+                              Describe anything — countdowns, streaks, flashcards, clocks, or links.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            data-testid="apk-surprise-idea-btn"
+                            onClick={handleSurpriseSpark}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[10px] font-semibold transition-opacity hover:opacity-90"
+                            style={{
+                              backgroundColor: scheme.secondaryContainer,
+                              color: scheme.onSecondaryContainer,
+                            }}
                           >
-                            New AI widget
-                          </h2>
-                          <p
-                            className="mt-0.5 text-[11px] leading-snug"
-                            style={{ color: scheme.onSurfaceVariant }}
-                          >
-                            Describe it once, generate, then edit it anytime in Library.
-                          </p>
+                            <Shuffle className="h-3 w-3" aria-hidden="true" />
+                            Surprise idea
+                          </button>
                         </div>
 
-                        {/* Step 1: Quick starter chips */}
+                        {/* Creative sparks strip */}
                         <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
-                          {PROMPT_GOALS.map((goal) => {
-                            const selected = promptGoal === goal.label;
+                          {CREATIVE_SPARKS.map((spark) => {
+                            const selected = promptGoal === spark.id;
                             return (
                               <button
-                                key={goal.label}
+                                key={spark.id}
                                 type="button"
-                                data-testid={`apk-goal-${goal.kind}-${goal.label.toLowerCase().replace(/\s+/g, '-')}`}
-                                onClick={() => {
-                                  setPromptGoal(goal.label);
-                                  setTemplateHint(goal.kind);
-                                  setDraftVisualStyle(goal.visualStyle);
-                                  setPromptInput(goal.base);
-                                  if (goal.url !== undefined) setUrlInput(goal.url);
-                                  if (goal.openMode !== undefined) setDraftOpenMode(goal.openMode);
-                                  if (goal.targetPackage !== undefined) setDraftTargetPackage(goal.targetPackage);
-                                  if (goal.targetAppName !== undefined) setDraftTargetAppName(goal.targetAppName);
-                                }}
+                                data-testid={`apk-spark-${spark.id}`}
+                                onClick={() => applyCreativeSpark(spark)}
                                 className="shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-semibold transition-colors"
                                 style={{
                                   backgroundColor: selected
@@ -1281,7 +1436,7 @@ export function AndroidAppPreview({
                                   border: `1px solid ${selected ? scheme.primary : `${scheme.outlineVariant}6B`}`,
                                 }}
                               >
-                                {goal.label}
+                                {spark.label}
                               </button>
                             );
                           })}
@@ -1374,7 +1529,7 @@ export function AndroidAppPreview({
                               )}
                             </div>
 
-                            {draftTargetPackage && (
+                            {(draftTargetPackage || draftTargetActivity || draftTargetShortcutLabel) && (
                               <div
                                 data-testid="apk-target-app-chip"
                                 className="flex items-center justify-between gap-2 rounded-2xl px-2.5 py-1.5"
@@ -1384,13 +1539,22 @@ export function AndroidAppPreview({
                                 }}
                               >
                                 <div className="flex min-w-0 items-center gap-2">
-                                  <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                  {draftTargetActivity || draftTargetShortcutLabel ? (
+                                    <Zap className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                  ) : (
+                                    <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                  )}
                                   <div className="min-w-0">
                                     <div className="truncate text-[11px] font-semibold">
-                                      App: {draftTargetAppName || draftTargetPackage}
+                                      {draftTargetShortcutLabel || draftTargetActivity
+                                        ? `${draftTargetAppName || draftTargetPackage} · ${
+                                            draftTargetShortcutLabel ||
+                                            draftTargetActivity.split('.').pop()?.split('$').pop()
+                                          }`
+                                        : `App: ${draftTargetAppName || draftTargetPackage}`}
                                     </div>
                                     <div className="truncate font-mono text-[9px] opacity-80">
-                                      {draftTargetPackage}
+                                      {draftTargetActivity || draftTargetPackage}
                                     </div>
                                   </div>
                                 </div>
@@ -1400,6 +1564,8 @@ export function AndroidAppPreview({
                                   onClick={() => {
                                     setDraftTargetPackage('');
                                     setDraftTargetAppName('');
+                                    setDraftTargetActivity('');
+                                    setDraftTargetShortcutLabel('');
                                   }}
                                   className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
                                 >
@@ -1408,7 +1574,7 @@ export function AndroidAppPreview({
                               </div>
                             )}
 
-                            {(urlInput.trim() || draftTargetPackage) && (
+                            {(urlInput.trim() || draftTargetPackage || draftTargetActivity) && (
                               <div className="flex flex-col gap-1">
                                 <span
                                   className="text-[10px] font-semibold"
@@ -1496,8 +1662,13 @@ export function AndroidAppPreview({
                           >
                             <span className="truncate">
                               More options · {draftSizePreset} ·{' '}
-                              {draftVisualStyle === 'auto' ? 'Auto style' : draftVisualStyle} ·{' '}
-                              {draftColorMode === 'dynamic' ? 'Dynamic' : 'AI palette'}
+                              {draftLayoutHint === 'auto'
+                                ? 'Auto layout'
+                                : LAYOUT_MODES.find((l) => l.id === draftLayoutHint)?.label ?? draftLayoutHint}{' '}
+                              ·{' '}
+                              {draftFinishHint === 'auto'
+                                ? 'Auto finish'
+                                : SURFACE_FINISHES.find((f) => f.id === draftFinishHint)?.label ?? draftFinishHint}
                             </span>
                             {showMoreOptions ? (
                               <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -1555,28 +1726,28 @@ export function AndroidAppPreview({
                                     </div>
                                   </div>
 
-                                  {/* Style & look */}
+                                  {/* Layout architecture */}
                                   <div>
                                     <div
                                       className="mb-1.5 text-[10px] font-semibold"
                                       style={{ color: scheme.onSurfaceVariant }}
                                     >
-                                      Style &amp; look
+                                      Layout
                                     </div>
                                     <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
                                       {(
                                         [
                                           { id: 'auto' as const, label: 'Auto' },
-                                          ...VISUAL_STYLES.map((s) => ({ id: s.id, label: s.label })),
+                                          ...LAYOUT_MODES,
                                         ] as const
-                                      ).map((st) => {
-                                        const selected = draftVisualStyle === st.id;
+                                      ).map((lay) => {
+                                        const selected = draftLayoutHint === lay.id;
                                         return (
                                           <button
-                                            key={st.id}
+                                            key={lay.id}
                                             type="button"
-                                            data-testid={`apk-create-style-${st.id}`}
-                                            onClick={() => setDraftVisualStyle(st.id)}
+                                            data-testid={`apk-create-layout-${lay.id}`}
+                                            onClick={() => setDraftLayoutHint(lay.id)}
                                             className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1 text-[10px] font-semibold transition-colors"
                                             style={{
                                               backgroundColor: selected
@@ -1588,7 +1759,47 @@ export function AndroidAppPreview({
                                             }}
                                           >
                                             {selected && <Check className="h-3 w-3" aria-hidden="true" />}
-                                            {st.label}
+                                            {lay.label}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+
+                                  {/* Surface finish */}
+                                  <div>
+                                    <div
+                                      className="mb-1.5 text-[10px] font-semibold"
+                                      style={{ color: scheme.onSurfaceVariant }}
+                                    >
+                                      Surface finish
+                                    </div>
+                                    <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
+                                      {(
+                                        [
+                                          { id: 'auto' as const, label: 'Auto' },
+                                          ...SURFACE_FINISHES,
+                                        ] as const
+                                      ).map((fin) => {
+                                        const selected = draftFinishHint === fin.id;
+                                        return (
+                                          <button
+                                            key={fin.id}
+                                            type="button"
+                                            data-testid={`apk-create-finish-${fin.id}`}
+                                            onClick={() => setDraftFinishHint(fin.id)}
+                                            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1 text-[10px] font-semibold transition-colors"
+                                            style={{
+                                              backgroundColor: selected
+                                                ? scheme.secondaryContainer
+                                                : scheme.surfaceHigh,
+                                              color: selected
+                                                ? scheme.onSecondaryContainer
+                                                : scheme.onSurfaceVariant,
+                                            }}
+                                          >
+                                            {selected && <Check className="h-3 w-3" aria-hidden="true" />}
+                                            {fin.label}
                                           </button>
                                         );
                                       })}
@@ -1631,40 +1842,6 @@ export function AndroidAppPreview({
                                           >
                                             <ModeIcon className="h-3.5 w-3.5" aria-hidden="true" />
                                             <span>{label}</span>
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                  </div>
-
-                                  {/* Template */}
-                                  <div>
-                                    <div
-                                      className="mb-1.5 text-[10px] font-semibold"
-                                      style={{ color: scheme.onSurfaceVariant }}
-                                    >
-                                      Template hint
-                                    </div>
-                                    <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
-                                      {TEMPLATE_CATALOG.map((item) => {
-                                        const selected = templateHint === item.id;
-                                        return (
-                                          <button
-                                            key={item.id}
-                                            type="button"
-                                            onClick={() => setTemplateHint(item.id)}
-                                            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1 text-[10px] font-semibold transition-colors"
-                                            style={{
-                                              backgroundColor: selected
-                                                ? scheme.secondaryContainer
-                                                : scheme.surfaceHigh,
-                                              color: selected
-                                                ? scheme.onSecondaryContainer
-                                                : scheme.onSurfaceVariant,
-                                            }}
-                                          >
-                                            {selected && <Check className="h-3 w-3" aria-hidden="true" />}
-                                            {item.label}
                                           </button>
                                         );
                                       })}
@@ -1761,7 +1938,10 @@ export function AndroidAppPreview({
                                   className="truncate text-[11px] font-semibold tabular-nums"
                                   style={{ color: scheme.onSurfaceVariant }}
                                 >
-                                  {editingDraft.kind} · {editingDraft.sizePreset}
+                                  {editingDraft.sizePreset} ·{' '}
+                                  {SURFACE_FINISHES.find((f) => f.id === editingDraft.surfaceFinish)?.label ||
+                                    editingDraft.visualStyle}{' '}
+                                  · {effectiveBlocks(editingDraft).length} blocks
                                 </span>
                               </div>
                               <div className="flex shrink-0 items-center gap-1.5">
@@ -1850,651 +2030,581 @@ export function AndroidAppPreview({
                                 </span>
                               </div>
 
-                              {/* Dynamic AI & built-in Widget Properties (offline editable) */}
+                              {/* Widget-specific entries FIRST (tailored to this widget's blocks) */}
                               {renderCustomPropsEditor(
                                 editingDraft,
                                 (propKey, nextVal) =>
                                   setEditingDraft((prev) => {
                                     if (!prev) return prev;
                                     const resolved =
-                                      nextVal === '__INC__' || nextVal === '__DEC__'
-                                        ? (() => {
-                                            const curProp = effectiveCustomProps(prev).find((p) => p.key === propKey);
-                                            const curNum = Number.isFinite(Number(curProp?.value))
-                                              ? Math.round(Number(curProp?.value))
-                                              : 0;
-                                            return String(
-                                              nextVal === '__INC__' ? curNum + 1 : Math.max(0, curNum - 1)
-                                            );
-                                          })()
-                                        : nextVal;
+                                      nextVal === '__INC__'
+                                        ? resolvePropStep(prev, propKey, 1)
+                                        : nextVal === '__DEC__'
+                                          ? resolvePropStep(prev, propKey, -1)
+                                          : nextVal;
                                     return applyCustomProperty(prev, propKey, resolved);
                                   }),
                                 'phone'
                               )}
 
-                              {/* Dynamic Size Switcher */}
-                              <div className="flex flex-col gap-1">
-                                <span
-                                  className="text-[10px] font-medium"
-                                  style={{ color: scheme.onSurfaceVariant }}
-                                >
-                                  Size
-                                </span>
+                              {(editingDraft.url || editingDraft.targetPackage || editingDraft.targetActivity) && (
                                 <div
-                                  className="grid grid-cols-4 gap-1 rounded-full p-1"
+                                  className="flex items-center justify-between gap-2 rounded-2xl px-3 py-2"
                                   style={{ backgroundColor: scheme.surfaceHigh }}
                                 >
-                                  {SIZES.map((s) => {
-                                    const active = editingDraft.sizePreset === s;
-                                    return (
-                                      <button
-                                        key={s}
-                                        type="button"
-                                        data-testid={`apk-editor-size-${s}`}
-                                        onClick={() =>
-                                          setEditingDraft({ ...editingDraft, sizePreset: s })
-                                        }
-                                        className="rounded-full py-1.5 text-[10px] font-semibold tabular-nums transition-colors"
-                                        style={{
-                                          backgroundColor: active
-                                            ? scheme.primary
-                                            : 'transparent',
-                                          color: active
-                                            ? scheme.onPrimary
-                                            : scheme.onSurfaceVariant,
-                                        }}
-                                      >
-                                        {s}
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-
-                              {/* Visual Style */}
-                              <div className="flex flex-col gap-1">
-                                <span
-                                  className="text-[10px] font-medium"
-                                  style={{ color: scheme.onSurfaceVariant }}
-                                >
-                                  Visual style
-                                </span>
-                                <div className="grid grid-cols-4 gap-1">
-                                  {VISUAL_STYLES.map((st) => {
-                                    const active = (editingDraft.visualStyle || 'bento') === st.id;
-                                    return (
-                                      <button
-                                        key={st.id}
-                                        type="button"
-                                        onClick={() =>
-                                          setEditingDraft({ ...editingDraft, visualStyle: st.id })
-                                        }
-                                        className="rounded-xl py-1 text-[10px] font-semibold transition-colors"
-                                        style={{
-                                          backgroundColor: active
-                                            ? scheme.primaryContainer
-                                            : scheme.surfaceHigh,
-                                          color: active
-                                            ? scheme.onPrimaryContainer
-                                            : scheme.onSurfaceVariant,
-                                        }}
-                                      >
-                                        {st.label}
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-
-                              <div className="grid grid-cols-2 gap-2">
-                                <label className="flex flex-col gap-1">
                                   <span
-                                    className="text-[10px] font-medium"
+                                    className="min-w-0 flex-1 truncate text-[10px] font-medium"
                                     style={{ color: scheme.onSurfaceVariant }}
                                   >
-                                    Eyebrow
+                                    Opens: {describeLinkTarget(editingDraft)}
                                   </span>
-                                  <input
-                                    type="text"
-                                    value={editingDraft.eyebrow}
-                                    onChange={(e) =>
-                                      setEditingDraft({
-                                        ...editingDraft,
-                                        eyebrow: e.target.value.slice(0, 28),
-                                      })
-                                    }
-                                    className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                  <button
+                                    type="button"
+                                    data-testid="apk-editor-test-launch"
+                                    onClick={() => handleLaunchWidget(editingDraft)}
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold"
                                     style={{
-                                      backgroundColor: scheme.surfaceHigh,
-                                      color: scheme.onSurface,
+                                      backgroundColor: scheme.primaryContainer,
+                                      color: scheme.onPrimaryContainer,
                                     }}
-                                  />
-                                </label>
-                                <label className="flex flex-col gap-1">
-                                  <span
-                                    className="text-[10px] font-medium"
-                                    style={{ color: scheme.onSurfaceVariant }}
                                   >
-                                    Button
-                                  </span>
-                                  <input
-                                    type="text"
-                                    value={editingDraft.buttonLabel}
-                                    onChange={(e) =>
-                                      setEditingDraft({
-                                        ...editingDraft,
-                                        buttonLabel: e.target.value.slice(0, 18),
-                                      })
-                                    }
-                                    className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
-                                    style={{
-                                      backgroundColor: scheme.surfaceHigh,
-                                      color: scheme.onSurface,
-                                    }}
-                                  />
-                                </label>
-                              </div>
+                                    <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
+                                    Test
+                                  </button>
+                                </div>
+                              )}
 
-                              <label className="flex flex-col gap-1">
-                                <span
-                                  className="text-[10px] font-medium"
-                                  style={{ color: scheme.onSurfaceVariant }}
-                                >
-                                  Title
-                                </span>
-                                <input
-                                  type="text"
-                                  data-testid="apk-editor-title"
-                                  value={editingDraft.title}
-                                  onChange={(e) =>
-                                    setEditingDraft({
-                                      ...editingDraft,
-                                      title: e.target.value.slice(0, 46),
-                                    })
-                                  }
-                                  className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
-                                  style={{
-                                    backgroundColor: scheme.surfaceHigh,
-                                    color: scheme.onSurface,
-                                  }}
-                                />
-                              </label>
-
-                              <label className="flex flex-col gap-1">
-                                <span
-                                  className="text-[10px] font-medium"
-                                  style={{ color: scheme.onSurfaceVariant }}
-                                >
-                                  Subtitle
-                                </span>
-                                <input
-                                  type="text"
-                                  value={editingDraft.subtitle}
-                                  onChange={(e) =>
-                                    setEditingDraft({
-                                      ...editingDraft,
-                                      subtitle: e.target.value.slice(0, 96),
-                                    })
-                                  }
-                                  className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
-                                  style={{
-                                    backgroundColor: scheme.surfaceHigh,
-                                    color: scheme.onSurface,
-                                  }}
-                                />
-                              </label>
-
-                              {/* Destination & Open Behavior inside Library Editor */}
-                              <div
-                                className="flex flex-col gap-2 rounded-2xl p-2.5"
-                                style={{ backgroundColor: `${scheme.surfaceHigh}99` }}
+                              {/* Collapsible Generic Appearance, Layout & Destination Drawer */}
+                              <button
+                                type="button"
+                                data-testid="apk-editor-appearance-toggle"
+                                aria-expanded={showLibraryAppearance}
+                                onClick={() => setShowLibraryAppearance((prev) => !prev)}
+                                className="flex w-full items-center justify-between rounded-2xl px-3 py-2 text-[11px] font-semibold transition-colors"
+                                style={{
+                                  backgroundColor: scheme.surfaceHigh,
+                                  color: scheme.onSurfaceVariant,
+                                }}
                               >
-                                <div className="flex items-center justify-between gap-2">
-                                  <span
-                                    className="text-[10px] font-semibold"
-                                    style={{ color: scheme.primary }}
-                                  >
-                                    Destination &amp; open behavior
-                                  </span>
-                                  {(editingDraft.url || editingDraft.targetPackage) && (
-                                    <button
-                                      type="button"
-                                      data-testid="apk-editor-test-launch"
-                                      onClick={() => handleLaunchWidget(editingDraft)}
-                                      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                                      style={{
-                                        backgroundColor: scheme.primaryContainer,
-                                        color: scheme.onPrimaryContainer,
-                                      }}
-                                    >
-                                      <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
-                                      Test
-                                    </button>
-                                  )}
-                                </div>
-                                <input
-                                  type="text"
-                                  data-testid="apk-editor-url"
-                                  value={editingDraft.url}
-                                  onChange={(e) =>
-                                    setEditingDraft({
-                                      ...editingDraft,
-                                      url: e.target.value.slice(0, 1024),
-                                    })
-                                  }
-                                  placeholder="https://… or spotify:… / obsidian://…"
-                                  className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
-                                  style={{
-                                    backgroundColor: scheme.surfaceHigh,
-                                    color: scheme.onSurface,
-                                  }}
-                                />
-                                <div className="flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    data-testid="apk-editor-pick-app"
-                                    onClick={() => setAppPickerTarget('editor')}
-                                    className="inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-2.5 text-[11px] font-semibold"
-                                    style={{
-                                      backgroundColor: editingDraft.targetPackage
-                                        ? scheme.primaryContainer
-                                        : scheme.surfaceHigh,
-                                      color: editingDraft.targetPackage
-                                        ? scheme.onPrimaryContainer
-                                        : scheme.onSurface,
-                                    }}
-                                  >
-                                    <AppWindow className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                                    <span className="truncate">
-                                      {editingDraft.targetPackage
-                                        ? editingDraft.targetAppName || editingDraft.targetPackage
-                                        : 'Pick installed app'}
-                                    </span>
-                                  </button>
-                                  {editingDraft.targetPackage && (
-                                    <button
-                                      type="button"
-                                      aria-label="Clear target app"
-                                      onClick={() =>
-                                        setEditingDraft({
-                                          ...editingDraft,
-                                          targetPackage: '',
-                                          targetAppName: '',
-                                        })
-                                      }
-                                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
-                                      style={{
-                                        backgroundColor: scheme.surfaceHigh,
-                                        color: scheme.onSurfaceVariant,
-                                      }}
-                                    >
-                                      <X className="h-3.5 w-3.5" aria-hidden="true" />
-                                    </button>
-                                  )}
-                                </div>
-                                <div
-                                  className="grid grid-cols-3 gap-1 rounded-full p-1"
-                                  style={{ backgroundColor: scheme.surfaceHigh }}
-                                >
-                                  {OPEN_MODES.map((m) => {
-                                    const active = (editingDraft.openMode || 'auto') === m.id;
-                                    const compactLabel =
-                                      m.id === 'browser' ? 'Browser' : m.id === 'app' ? 'This app' : 'Auto';
-                                    return (
-                                      <button
-                                        key={m.id}
-                                        type="button"
-                                        data-testid={`apk-editor-open-mode-${m.id}`}
-                                        aria-label={m.label}
-                                        title={m.hint}
-                                        onClick={() =>
-                                          setEditingDraft({ ...editingDraft, openMode: m.id })
-                                        }
-                                        className="rounded-full px-1 py-1 text-[10px] font-semibold transition-colors"
-                                        style={{
-                                          backgroundColor: active
-                                            ? scheme.primary
-                                            : 'transparent',
-                                          color: active
-                                            ? scheme.onPrimary
-                                            : scheme.onSurfaceVariant,
-                                        }}
-                                      >
-                                        {compactLabel}
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-
-                              {editingDraft.kind === 'progress' && (
-                                <div className="flex flex-col gap-2">
-                                  <div className="flex items-center justify-between text-[10px]">
-                                    <span style={{ color: scheme.onSurfaceVariant }}>Progress</span>
-                                    <span
-                                      className="font-semibold tabular-nums"
-                                      style={{ color: scheme.primary }}
-                                    >
-                                      {editingDraft.progressPercent}% ({editingDraft.currentValue}/
-                                      {editingDraft.targetValue})
-                                    </span>
-                                  </div>
-                                  <input
-                                    type="range"
-                                    min={0}
-                                    max={100}
-                                    value={editingDraft.progressPercent}
-                                    onChange={(e) => {
-                                      const pct = Number(e.target.value);
-                                      const t = Math.max(1, editingDraft.targetValue || 100);
-                                      const cur = Math.round((pct / 100) * t);
-                                      setEditingDraft({
-                                        ...editingDraft,
-                                        progressPercent: pct,
-                                        currentValue: cur,
-                                      });
-                                    }}
-                                    className="w-full"
-                                    style={{ accentColor: scheme.primary }}
-                                  />
-                                  <div className="grid grid-cols-2 gap-2">
-                                    <label className="flex flex-col gap-1">
-                                      <span
-                                        className="text-[10px] font-medium"
-                                        style={{ color: scheme.onSurfaceVariant }}
-                                      >
-                                        Goal target
-                                      </span>
-                                      <input
-                                        type="number"
-                                        min={1}
-                                        max={10000}
-                                        value={editingDraft.targetValue}
-                                        onChange={(e) => {
-                                          const nextTarget = Math.max(1, Number(e.target.value) || 1);
-                                          const nextCurrent = Math.min(
-                                            editingDraft.currentValue,
-                                            nextTarget
-                                          );
-                                          setEditingDraft({
-                                            ...editingDraft,
-                                            targetValue: nextTarget,
-                                            currentValue: nextCurrent,
-                                            progressPercent: Math.round(
-                                              (nextCurrent * 100) / nextTarget
-                                            ),
-                                          });
-                                        }}
-                                        className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
-                                        style={{
-                                          backgroundColor: scheme.surfaceHigh,
-                                          color: scheme.onSurface,
-                                        }}
-                                      />
-                                    </label>
-                                    <label className="flex flex-col gap-1">
-                                      <span
-                                        className="text-[10px] font-medium"
-                                        style={{ color: scheme.onSurfaceVariant }}
-                                      >
-                                        +/− step
-                                      </span>
-                                      <input
-                                        type="number"
-                                        min={1}
-                                        max={1000}
-                                        value={editingDraft.stepSize}
-                                        onChange={(e) =>
-                                          setEditingDraft({
-                                            ...editingDraft,
-                                            stepSize: Math.max(1, Number(e.target.value) || 1),
-                                          })
-                                        }
-                                        className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
-                                        style={{
-                                          backgroundColor: scheme.surfaceHigh,
-                                          color: scheme.onSurface,
-                                        }}
-                                      />
-                                    </label>
-                                  </div>
-                                </div>
-                              )}
-
-                              {editingDraft.kind === 'metric' && (
-                                <div className="grid grid-cols-2 gap-2">
-                                  <label className="flex flex-col gap-1">
-                                    <span
-                                      className="text-[10px] font-medium"
-                                      style={{ color: scheme.onSurfaceVariant }}
-                                    >
-                                      Value
-                                    </span>
-                                    <input
-                                      type="text"
-                                      value={editingDraft.metricValue}
-                                      onChange={(e) =>
-                                        setEditingDraft({
-                                          ...editingDraft,
-                                          metricValue: e.target.value.slice(0, 16),
-                                        })
-                                      }
-                                      className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
-                                      style={{
-                                        backgroundColor: scheme.surfaceHigh,
-                                        color: scheme.onSurface,
-                                      }}
-                                    />
-                                  </label>
-                                  <label className="flex flex-col gap-1">
-                                    <span
-                                      className="text-[10px] font-medium"
-                                      style={{ color: scheme.onSurfaceVariant }}
-                                    >
-                                      Unit label
-                                    </span>
-                                    <input
-                                      type="text"
-                                      value={editingDraft.metricLabel}
-                                      onChange={(e) =>
-                                        setEditingDraft({
-                                          ...editingDraft,
-                                          metricLabel: e.target.value.slice(0, 42),
-                                        })
-                                      }
-                                      className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
-                                      style={{
-                                        backgroundColor: scheme.surfaceHigh,
-                                        color: scheme.onSurface,
-                                      }}
-                                    />
-                                  </label>
-                                </div>
-                              )}
-
-                              {editingDraft.kind === 'list' && (
-                                <label className="flex flex-col gap-1">
-                                  <span
-                                    className="text-[10px] font-medium"
-                                    style={{ color: scheme.onSurfaceVariant }}
-                                  >
-                                    Items (one per line)
-                                  </span>
-                                  <textarea
-                                    rows={3}
-                                    value={editingDraft.items.join('\n')}
-                                    onChange={(e) =>
-                                      setEditingDraft({
-                                        ...editingDraft,
-                                        items: e.target.value
-                                          .split('\n')
-                                          .map((line) => line.trim().slice(0, 70))
-                                          .filter(Boolean)
-                                          .slice(0, 6),
-                                      })
-                                    }
-                                    className="resize-none rounded-xl px-2.5 py-2 text-[11px] outline-none"
-                                    style={{
-                                      backgroundColor: scheme.surfaceHigh,
-                                      color: scheme.onSurface,
-                                    }}
-                                  />
-                                </label>
-                              )}
-
-                              <div className="flex flex-col gap-1">
-                                <span
-                                  className="text-[10px] font-medium"
-                                  style={{ color: scheme.onSurfaceVariant }}
-                                >
-                                  Corners
+                                <span className="truncate">
+                                  Appearance, layout &amp; size · {editingDraft.sizePreset} ·{' '}
+                                  {LAYOUT_MODES.find((l) => l.id === editingDraft.layoutMode)?.label ||
+                                    editingDraft.layoutMode}
                                 </span>
-                                <div
-                                  className="grid grid-cols-3 gap-1 rounded-full p-1"
-                                  style={{ backgroundColor: scheme.surfaceHigh }}
-                                >
-                                  {CORNER_STYLES.map((c) => {
-                                    const active = editingDraft.cornerStyle === c.id;
-                                    return (
-                                      <button
-                                        key={c.id}
-                                        type="button"
-                                        onClick={() =>
-                                          setEditingDraft({ ...editingDraft, cornerStyle: c.id })
-                                        }
-                                        className="rounded-full py-1 text-[10px] font-semibold transition-colors"
-                                        style={{
-                                          backgroundColor: active
-                                            ? scheme.secondaryContainer
-                                            : 'transparent',
-                                          color: active
-                                            ? scheme.onSecondaryContainer
-                                            : scheme.onSurfaceVariant,
-                                        }}
-                                      >
-                                        {c.label}
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-
-                              <div className="flex flex-col gap-1">
-                                <span
-                                  className="text-[10px] font-medium"
-                                  style={{ color: scheme.onSurfaceVariant }}
-                                >
-                                  Live data feed
-                                </span>
-                                <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
-                                  {LIVE_SOURCES.map((src) => {
-                                    const active = (editingDraft.liveSource || 'none') === src.id;
-                                    return (
-                                      <button
-                                        key={src.id}
-                                        type="button"
-                                        onClick={() =>
-                                          setEditingDraft({ ...editingDraft, liveSource: src.id })
-                                        }
-                                        className="shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-[10px] font-semibold"
-                                        style={{
-                                          backgroundColor: active
-                                            ? scheme.secondaryContainer
-                                            : scheme.surfaceHigh,
-                                          color: active
-                                            ? scheme.onSecondaryContainer
-                                            : scheme.onSurfaceVariant,
-                                        }}
-                                      >
-                                        {src.label}
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                                {editingDraft.liveSource === 'weather' && (
-                                  <input
-                                    type="text"
-                                    value={editingDraft.liveCity || ''}
-                                    onChange={(e) =>
-                                      setEditingDraft({ ...editingDraft, liveCity: e.target.value })
-                                    }
-                                    placeholder="City name (e.g. Tokyo)"
-                                    className="mt-1 h-8 rounded-xl px-2.5 text-[11px] outline-none"
-                                    style={{
-                                      backgroundColor: scheme.surfaceHigh,
-                                      color: scheme.onSurface,
-                                    }}
-                                  />
+                                {showLibraryAppearance ? (
+                                  <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                ) : (
+                                  <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
                                 )}
-                              </div>
+                              </button>
 
-                              <div className="flex flex-col gap-1">
-                                <span
-                                  className="text-[10px] font-medium"
-                                  style={{ color: scheme.onSurfaceVariant }}
-                                >
-                                  Color presets
-                                </span>
-                                <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setEditingDraft({ ...editingDraft, colorMode: 'dynamic' })
-                                    }
-                                    className="shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold"
-                                    style={{
-                                      backgroundColor:
-                                        editingDraft.colorMode === 'dynamic'
-                                          ? scheme.primaryContainer
-                                          : scheme.surfaceHigh,
-                                      color:
-                                        editingDraft.colorMode === 'dynamic'
-                                          ? scheme.onPrimaryContainer
-                                          : scheme.onSurfaceVariant,
-                                    }}
+                              <AnimatePresence initial={false}>
+                                {showLibraryAppearance && (
+                                  <motion.div
+                                    key="editor-appearance-drawer"
+                                    data-testid="apk-editor-appearance-drawer"
+                                    initial={{ opacity: 0, height: 0 }}
+                                    animate={{ opacity: 1, height: 'auto' }}
+                                    exit={{ opacity: 0, height: 0 }}
+                                    transition={STUDIO_SPRING}
+                                    className="overflow-hidden"
                                   >
-                                    Dynamic
-                                  </button>
-                                  {COLOR_PRESETS.map((preset) => {
-                                    const active =
-                                      editingDraft.colorMode === 'custom' &&
-                                      editingDraft.backgroundColor.toLowerCase() ===
-                                        preset.bg.toLowerCase();
-                                    return (
-                                      <button
-                                        key={preset.name}
-                                        type="button"
-                                        onClick={() =>
-                                          setEditingDraft({
-                                            ...editingDraft,
-                                            colorMode: 'custom',
-                                            backgroundColor: preset.bg,
-                                            textColor: preset.fg,
-                                            accentColor: preset.accent,
-                                          })
-                                        }
-                                        className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold"
-                                        style={{
-                                          backgroundColor: active
-                                            ? scheme.secondaryContainer
-                                            : scheme.surfaceHigh,
-                                          color: scheme.onSurface,
-                                          border: active
-                                            ? `1px solid ${scheme.primary}`
-                                            : '1px solid transparent',
-                                        }}
+                                    <div className="flex flex-col gap-2.5 pt-1">
+                                      {/* Size */}
+                                      <div className="flex flex-col gap-1">
+                                        <span
+                                          className="text-[10px] font-medium"
+                                          style={{ color: scheme.onSurfaceVariant }}
+                                        >
+                                          Size
+                                        </span>
+                                        <div
+                                          className="grid grid-cols-4 gap-1 rounded-full p-1"
+                                          style={{ backgroundColor: scheme.surfaceHigh }}
+                                        >
+                                          {SIZES.map((s) => {
+                                            const active = editingDraft.sizePreset === s;
+                                            return (
+                                              <button
+                                                key={s}
+                                                type="button"
+                                                data-testid={`apk-editor-size-${s}`}
+                                                onClick={() =>
+                                                  setEditingDraft({ ...editingDraft, sizePreset: s })
+                                                }
+                                                className="rounded-full py-1.5 text-[10px] font-semibold tabular-nums transition-colors"
+                                                style={{
+                                                  backgroundColor: active
+                                                    ? scheme.primary
+                                                    : 'transparent',
+                                                  color: active
+                                                    ? scheme.onPrimary
+                                                    : scheme.onSurfaceVariant,
+                                                }}
+                                              >
+                                                {s}
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+                                      </div>
+
+                                      {/* Layout mode */}
+                                      <div className="flex flex-col gap-1">
+                                        <span
+                                          className="text-[10px] font-medium"
+                                          style={{ color: scheme.onSurfaceVariant }}
+                                        >
+                                          Layout
+                                        </span>
+                                        <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
+                                          {LAYOUT_MODES.map((lay) => {
+                                            const active = editingDraft.layoutMode === lay.id;
+                                            return (
+                                              <button
+                                                key={lay.id}
+                                                type="button"
+                                                onClick={() =>
+                                                  setEditingDraft({ ...editingDraft, layoutMode: lay.id })
+                                                }
+                                                className="shrink-0 whitespace-nowrap rounded-xl px-2.5 py-1 text-[10px] font-semibold transition-colors"
+                                                style={{
+                                                  backgroundColor: active
+                                                    ? scheme.primaryContainer
+                                                    : scheme.surfaceHigh,
+                                                  color: active
+                                                    ? scheme.onPrimaryContainer
+                                                    : scheme.onSurfaceVariant,
+                                                }}
+                                              >
+                                                {lay.label}
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+                                      </div>
+
+                                      {/* Surface finish */}
+                                      <div className="flex flex-col gap-1">
+                                        <span
+                                          className="text-[10px] font-medium"
+                                          style={{ color: scheme.onSurfaceVariant }}
+                                        >
+                                          Surface finish
+                                        </span>
+                                        <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
+                                          {SURFACE_FINISHES.map((fin) => {
+                                            const active = editingDraft.surfaceFinish === fin.id;
+                                            return (
+                                              <button
+                                                key={fin.id}
+                                                type="button"
+                                                onClick={() =>
+                                                  setEditingDraft({
+                                                    ...editingDraft,
+                                                    surfaceFinish: fin.id,
+                                                    visualStyle: fin.visualStyle,
+                                                  })
+                                                }
+                                                className="shrink-0 whitespace-nowrap rounded-xl px-2.5 py-1 text-[10px] font-semibold transition-colors"
+                                                style={{
+                                                  backgroundColor: active
+                                                    ? scheme.primaryContainer
+                                                    : scheme.surfaceHigh,
+                                                  color: active
+                                                    ? scheme.onPrimaryContainer
+                                                    : scheme.onSurfaceVariant,
+                                                }}
+                                              >
+                                                {fin.label}
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+                                      </div>
+
+                                      <div className="grid grid-cols-2 gap-2">
+                                        <label className="flex flex-col gap-1">
+                                          <span
+                                            className="text-[10px] font-medium"
+                                            style={{ color: scheme.onSurfaceVariant }}
+                                          >
+                                            Eyebrow
+                                          </span>
+                                          <input
+                                            type="text"
+                                            value={editingDraft.eyebrow}
+                                            onChange={(e) =>
+                                              setEditingDraft({
+                                                ...editingDraft,
+                                                eyebrow: e.target.value.slice(0, 28),
+                                              })
+                                            }
+                                            className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                            style={{
+                                              backgroundColor: scheme.surfaceHigh,
+                                              color: scheme.onSurface,
+                                            }}
+                                          />
+                                        </label>
+                                        <label className="flex flex-col gap-1">
+                                          <span
+                                            className="text-[10px] font-medium"
+                                            style={{ color: scheme.onSurfaceVariant }}
+                                          >
+                                            Button
+                                          </span>
+                                          <input
+                                            type="text"
+                                            value={editingDraft.buttonLabel}
+                                            onChange={(e) =>
+                                              setEditingDraft({
+                                                ...editingDraft,
+                                                buttonLabel: e.target.value.slice(0, 18),
+                                              })
+                                            }
+                                            className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                            style={{
+                                              backgroundColor: scheme.surfaceHigh,
+                                              color: scheme.onSurface,
+                                            }}
+                                          />
+                                        </label>
+                                      </div>
+
+                                      <label className="flex flex-col gap-1">
+                                        <span
+                                          className="text-[10px] font-medium"
+                                          style={{ color: scheme.onSurfaceVariant }}
+                                        >
+                                          Header title
+                                        </span>
+                                        <input
+                                          type="text"
+                                          data-testid="apk-editor-title"
+                                          value={editingDraft.title}
+                                          onChange={(e) =>
+                                            setEditingDraft({
+                                              ...editingDraft,
+                                              title: e.target.value.slice(0, 46),
+                                            })
+                                          }
+                                          className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                          style={{
+                                            backgroundColor: scheme.surfaceHigh,
+                                            color: scheme.onSurface,
+                                          }}
+                                        />
+                                      </label>
+
+                                      <label className="flex flex-col gap-1">
+                                        <span
+                                          className="text-[10px] font-medium"
+                                          style={{ color: scheme.onSurfaceVariant }}
+                                        >
+                                          Subtitle
+                                        </span>
+                                        <input
+                                          type="text"
+                                          value={editingDraft.subtitle}
+                                          onChange={(e) =>
+                                            setEditingDraft({
+                                              ...editingDraft,
+                                              subtitle: e.target.value.slice(0, 96),
+                                            })
+                                          }
+                                          className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                          style={{
+                                            backgroundColor: scheme.surfaceHigh,
+                                            color: scheme.onSurface,
+                                          }}
+                                        />
+                                      </label>
+
+                                      {/* Destination & Open Behavior inside Drawer */}
+                                      <div
+                                        className="flex flex-col gap-2 rounded-2xl p-2.5"
+                                        style={{ backgroundColor: `${scheme.surfaceHigh}99` }}
                                       >
                                         <span
-                                          className="h-2.5 w-2.5 rounded-full"
-                                          style={{ backgroundColor: preset.accent }}
+                                          className="text-[10px] font-semibold"
+                                          style={{ color: scheme.primary }}
+                                        >
+                                          Destination &amp; open behavior
+                                        </span>
+                                        <input
+                                          type="text"
+                                          data-testid="apk-editor-url"
+                                          value={editingDraft.url}
+                                          onChange={(e) =>
+                                            setEditingDraft({
+                                              ...editingDraft,
+                                              url: e.target.value.slice(0, 1024),
+                                            })
+                                          }
+                                          placeholder="Optional — or pick an app / in-app shortcut below"
+                                          className="h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                          style={{
+                                            backgroundColor: scheme.surfaceHigh,
+                                            color: scheme.onSurface,
+                                          }}
                                         />
-                                        {preset.name}
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              </div>
+                                        <div className="flex items-center gap-1.5">
+                                          <button
+                                            type="button"
+                                            data-testid="apk-editor-pick-app"
+                                            onClick={() => setAppPickerTarget('editor')}
+                                            className="inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-2.5 text-[11px] font-semibold"
+                                            style={{
+                                              backgroundColor:
+                                                editingDraft.targetPackage || editingDraft.targetActivity
+                                                  ? scheme.primaryContainer
+                                                  : scheme.surfaceHigh,
+                                              color:
+                                                editingDraft.targetPackage || editingDraft.targetActivity
+                                                  ? scheme.onPrimaryContainer
+                                                  : scheme.onSurface,
+                                            }}
+                                          >
+                                            {editingDraft.targetShortcutLabel || editingDraft.targetActivity ? (
+                                              <Zap className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                            ) : (
+                                              <AppWindow className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                            )}
+                                            <span className="truncate">
+                                              {editingDraft.targetPackage || editingDraft.targetActivity
+                                                ? `${editingDraft.targetAppName || editingDraft.targetPackage}${
+                                                    editingDraft.targetShortcutLabel || editingDraft.targetActivity
+                                                      ? ` · ${
+                                                          editingDraft.targetShortcutLabel ||
+                                                          (editingDraft.targetActivity || '')
+                                                            .split('.')
+                                                            .pop()
+                                                            ?.split('$')
+                                                            .pop()
+                                                        }`
+                                                      : ''
+                                                  }`
+                                                : 'Pick app or in-app shortcut'}
+                                            </span>
+                                          </button>
+                                          {(editingDraft.targetPackage || editingDraft.targetActivity || editingDraft.targetShortcutLabel) && (
+                                            <button
+                                              type="button"
+                                              aria-label="Clear target app"
+                                              onClick={() =>
+                                                setEditingDraft({
+                                                  ...editingDraft,
+                                                  targetPackage: '',
+                                                  targetAppName: '',
+                                                  targetActivity: '',
+                                                  targetShortcutLabel: '',
+                                                })
+                                              }
+                                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
+                                              style={{
+                                                backgroundColor: scheme.surfaceHigh,
+                                                color: scheme.onSurfaceVariant,
+                                              }}
+                                            >
+                                              <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                            </button>
+                                          )}
+                                        </div>
+                                        <div
+                                          className="grid grid-cols-3 gap-1 rounded-full p-1"
+                                          style={{ backgroundColor: scheme.surfaceHigh }}
+                                        >
+                                          {OPEN_MODES.map((m) => {
+                                            const active = (editingDraft.openMode || 'auto') === m.id;
+                                            const compactLabel =
+                                              m.id === 'browser' ? 'Browser' : m.id === 'app' ? 'This app' : 'Auto';
+                                            return (
+                                              <button
+                                                key={m.id}
+                                                type="button"
+                                                data-testid={`apk-editor-open-mode-${m.id}`}
+                                                aria-label={m.label}
+                                                title={m.hint}
+                                                onClick={() =>
+                                                  setEditingDraft({ ...editingDraft, openMode: m.id })
+                                                }
+                                                className="rounded-full px-1 py-1 text-[10px] font-semibold transition-colors"
+                                                style={{
+                                                  backgroundColor: active
+                                                    ? scheme.primary
+                                                    : 'transparent',
+                                                  color: active
+                                                    ? scheme.onPrimary
+                                                    : scheme.onSurfaceVariant,
+                                                }}
+                                              >
+                                                {compactLabel}
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+                                      </div>
+
+                                      {/* Corners */}
+                                      <div className="flex flex-col gap-1">
+                                        <span
+                                          className="text-[10px] font-medium"
+                                          style={{ color: scheme.onSurfaceVariant }}
+                                        >
+                                          Corners
+                                        </span>
+                                        <div
+                                          className="grid grid-cols-3 gap-1 rounded-full p-1"
+                                          style={{ backgroundColor: scheme.surfaceHigh }}
+                                        >
+                                          {CORNER_STYLES.map((c) => {
+                                            const active = editingDraft.cornerStyle === c.id;
+                                            return (
+                                              <button
+                                                key={c.id}
+                                                type="button"
+                                                onClick={() =>
+                                                  setEditingDraft({ ...editingDraft, cornerStyle: c.id })
+                                                }
+                                                className="rounded-full py-1 text-[10px] font-semibold transition-colors"
+                                                style={{
+                                                  backgroundColor: active
+                                                    ? scheme.secondaryContainer
+                                                    : 'transparent',
+                                                  color: active
+                                                    ? scheme.onSecondaryContainer
+                                                    : scheme.onSurfaceVariant,
+                                                }}
+                                              >
+                                                {c.label}
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+                                      </div>
+
+                                      {/* Live feed */}
+                                      <div className="flex flex-col gap-1">
+                                        <span
+                                          className="text-[10px] font-medium"
+                                          style={{ color: scheme.onSurfaceVariant }}
+                                        >
+                                          Live data feed
+                                        </span>
+                                        <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
+                                          {LIVE_SOURCES.map((src) => {
+                                            const active = (editingDraft.liveSource || 'none') === src.id;
+                                            return (
+                                              <button
+                                                key={src.id}
+                                                type="button"
+                                                onClick={() =>
+                                                  setEditingDraft({ ...editingDraft, liveSource: src.id })
+                                                }
+                                                className="shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-[10px] font-semibold"
+                                                style={{
+                                                  backgroundColor: active
+                                                    ? scheme.secondaryContainer
+                                                    : scheme.surfaceHigh,
+                                                  color: active
+                                                    ? scheme.onSecondaryContainer
+                                                    : scheme.onSurfaceVariant,
+                                                }}
+                                              >
+                                                {src.label}
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+                                        {editingDraft.liveSource === 'weather' && (
+                                          <input
+                                            type="text"
+                                            value={editingDraft.liveCity || ''}
+                                            onChange={(e) =>
+                                              setEditingDraft({ ...editingDraft, liveCity: e.target.value })
+                                            }
+                                            placeholder="City name (e.g. Tokyo)"
+                                            className="mt-1 h-8 rounded-xl px-2.5 text-[11px] outline-none"
+                                            style={{
+                                              backgroundColor: scheme.surfaceHigh,
+                                              color: scheme.onSurface,
+                                            }}
+                                          />
+                                        )}
+                                      </div>
+
+                                      {/* Color presets */}
+                                      <div className="flex flex-col gap-1">
+                                        <span
+                                          className="text-[10px] font-medium"
+                                          style={{ color: scheme.onSurfaceVariant }}
+                                        >
+                                          Color presets
+                                        </span>
+                                        <div className="studio-scroll flex gap-1.5 overflow-x-auto pb-0.5">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setEditingDraft({ ...editingDraft, colorMode: 'dynamic' })
+                                            }
+                                            className="shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold"
+                                            style={{
+                                              backgroundColor:
+                                                editingDraft.colorMode === 'dynamic'
+                                                  ? scheme.primaryContainer
+                                                  : scheme.surfaceHigh,
+                                              color:
+                                                editingDraft.colorMode === 'dynamic'
+                                                  ? scheme.onPrimaryContainer
+                                                  : scheme.onSurfaceVariant,
+                                            }}
+                                          >
+                                            Dynamic
+                                          </button>
+                                          {COLOR_PRESETS.map((preset) => {
+                                            const active =
+                                              editingDraft.colorMode === 'custom' &&
+                                              editingDraft.backgroundColor.toLowerCase() ===
+                                                preset.bg.toLowerCase();
+                                            return (
+                                              <button
+                                                key={preset.name}
+                                                type="button"
+                                                onClick={() =>
+                                                  setEditingDraft({
+                                                    ...editingDraft,
+                                                    colorMode: 'custom',
+                                                    backgroundColor: preset.bg,
+                                                    textColor: preset.fg,
+                                                    accentColor: preset.accent,
+                                                  })
+                                                }
+                                                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold"
+                                                style={{
+                                                  backgroundColor: active
+                                                    ? scheme.secondaryContainer
+                                                    : scheme.surfaceHigh,
+                                                  color: scheme.onSurface,
+                                                  border: active
+                                                    ? `1px solid ${scheme.primary}`
+                                                    : '1px solid transparent',
+                                                }}
+                                              >
+                                                <span
+                                                  className="h-2.5 w-2.5 rounded-full"
+                                                  style={{ backgroundColor: preset.accent }}
+                                                />
+                                                {preset.name}
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </motion.div>
+                                )}
+                              </AnimatePresence>
 
                               <div className="flex items-center gap-2 pt-0.5">
                                 <button
@@ -2553,21 +2663,38 @@ export function AndroidAppPreview({
                               className="mt-1 text-xs"
                               style={{ color: scheme.onSurfaceVariant }}
                             >
-                              Create a widget or reload the 4 starter examples.
+                              Create a new AI widget or load the 5 AI test widgets.
                             </p>
-                            <motion.button
-                              whileTap={{ scale: 0.95 }}
-                              transition={PILL_SPRING}
-                              type="button"
-                              onClick={onRestoreExamples}
-                              className="mt-3 inline-flex h-8 items-center rounded-full px-3.5 text-[11px] font-semibold"
-                              style={{
-                                backgroundColor: scheme.secondaryContainer,
-                                color: scheme.onSecondaryContainer,
-                              }}
-                            >
-                              Load 4 examples
-                            </motion.button>
+                            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                              <motion.button
+                                whileTap={{ scale: 0.95 }}
+                                transition={PILL_SPRING}
+                                type="button"
+                                onClick={() => switchApkTab('create')}
+                                className="inline-flex h-8 items-center gap-1 rounded-full px-3.5 text-[11px] font-semibold"
+                                style={{
+                                  backgroundColor: scheme.primary,
+                                  color: scheme.onPrimary,
+                                }}
+                              >
+                                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                                Generate widget
+                              </motion.button>
+                              <motion.button
+                                whileTap={{ scale: 0.95 }}
+                                transition={PILL_SPRING}
+                                type="button"
+                                data-testid="apk-library-restore-btn"
+                                onClick={onRestoreExamples}
+                                className="inline-flex h-8 items-center rounded-full px-3.5 text-[11px] font-semibold"
+                                style={{
+                                  backgroundColor: scheme.secondaryContainer,
+                                  color: scheme.onSecondaryContainer,
+                                }}
+                              >
+                                Load 5 AI widgets
+                              </motion.button>
+                            </div>
                           </motion.div>
                         ) : (
                           <>
@@ -2579,19 +2706,34 @@ export function AndroidAppPreview({
                               >
                                 {library.length} {library.length === 1 ? 'widget' : 'widgets'}
                               </span>
-                              <button
-                                type="button"
-                                data-testid="apk-library-new-btn"
-                                onClick={() => switchApkTab('create')}
-                                className="inline-flex h-7 items-center gap-1 rounded-full px-3 text-[10px] font-semibold"
-                                style={{
-                                  backgroundColor: scheme.secondaryContainer,
-                                  color: scheme.onSecondaryContainer,
-                                }}
-                              >
-                                <Plus className="h-3 w-3" aria-hidden="true" />
-                                New
-                              </button>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  data-testid="apk-library-clear-btn"
+                                  onClick={onClearLibrary}
+                                  className="inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[10px] font-semibold"
+                                  style={{
+                                    borderColor: `${scheme.outlineVariant}88`,
+                                    color: scheme.onSurfaceVariant,
+                                  }}
+                                >
+                                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                                  Clear
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid="apk-library-new-btn"
+                                  onClick={() => switchApkTab('create')}
+                                  className="inline-flex h-7 items-center gap-1 rounded-full px-3 text-[10px] font-semibold"
+                                  style={{
+                                    backgroundColor: scheme.secondaryContainer,
+                                    color: scheme.onSecondaryContainer,
+                                  }}
+                                >
+                                  <Plus className="h-3 w-3" aria-hidden="true" />
+                                  New
+                                </button>
+                              </div>
                             </div>
                             <AnimatePresence mode="popLayout" initial={false}>
                               {library.map((item, idx) => {
@@ -2667,7 +2809,11 @@ export function AndroidAppPreview({
                                         className="mt-0.5 truncate text-[10px]"
                                         style={{ color: scheme.onSurfaceVariant }}
                                       >
-                                        {item.kind} · {item.sizePreset} · {item.visualStyle || 'bento'}
+                                        {item.sizePreset} ·{' '}
+                                        {SURFACE_FINISHES.find((f) => f.id === item.surfaceFinish)?.label ||
+                                          item.visualStyle}{' '}
+                                        · {effectiveBlocks(item).length}{' '}
+                                        {effectiveBlocks(item).length === 1 ? 'block' : 'blocks'}
                                         {describeLinkTarget(item) ? ` · ${describeLinkTarget(item)}` : ''}
                                       </div>
                                     </div>
@@ -3283,7 +3429,7 @@ export function AndroidAppPreview({
                     >
                       <AnimatePresence mode="wait" initial={false}>
                         <motion.div
-                          key={`${design.id}-${design.kind}`}
+                          key={`${design.id}-${design.layoutMode}-${effectiveBlocks(design).length}`}
                           initial={{ opacity: 0, scale: 0.94, y: 10 }}
                           animate={{ opacity: 1, scale: 1, y: 0 }}
                           exit={{ opacity: 0, scale: 0.95, y: -8 }}
@@ -3525,12 +3671,12 @@ export function AndroidAppPreview({
             </div>
           </div>
 
-          {/* 2. Live Widget Fine-Tune (Every widget — Starter & AI) */}
+          {/* 2. Live Widget Entries + Collapsible Appearance Drawer */}
           <div className="rounded-3xl border border-m3-outline-variant/65 bg-m3-surface-low p-5">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-semibold text-m3-on-surface">
-                  Edit active widget live
+                  Customize active widget
                 </h2>
                 <span
                   className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
@@ -3542,22 +3688,11 @@ export function AndroidAppPreview({
                   {design.createdByAi ? 'AI' : 'Starter'}
                 </span>
               </div>
-              <div className="flex items-center gap-1 rounded-full bg-m3-surface-container p-0.5">
-                {CORNER_STYLES.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => onUpdateDesign({ cornerStyle: c.id })}
-                    className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                      design.cornerStyle === c.id
-                        ? 'bg-m3-primary text-m3-on-primary'
-                        : 'text-m3-on-surface-variant hover:text-m3-on-surface'
-                    }`}
-                  >
-                    {c.label}
-                  </button>
-                ))}
-              </div>
+              <span className="text-[11px] font-medium text-m3-on-surface-variant">
+                {design.sizePreset} ·{' '}
+                {SURFACE_FINISHES.find((f) => f.id === design.surfaceFinish)?.label ||
+                  design.visualStyle}
+              </span>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -3565,321 +3700,315 @@ export function AndroidAppPreview({
                 design,
                 (propKey, nextVal) => {
                   const resolved =
-                    nextVal === '__INC__' || nextVal === '__DEC__'
-                      ? (() => {
-                          const curProp = effectiveCustomProps(design).find((p) => p.key === propKey);
-                          const curNum = Number.isFinite(Number(curProp?.value))
-                            ? Math.round(Number(curProp?.value))
-                            : 0;
-                          return String(
-                            nextVal === '__INC__' ? curNum + 1 : Math.max(0, curNum - 1)
-                          );
-                        })()
-                      : nextVal;
+                    nextVal === '__INC__'
+                      ? resolvePropStep(design, propKey, 1)
+                      : nextVal === '__DEC__'
+                        ? resolvePropStep(design, propKey, -1)
+                        : nextVal;
                   onUpdateDesign(applyCustomProperty(design, propKey, resolved));
                 },
                 'inspector'
               )}
 
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] font-medium text-m3-on-surface-variant">Eyebrow</span>
-                <input
-                  type="text"
-                  value={design.eyebrow}
-                  onChange={(e) => onUpdateDesign({ eyebrow: e.target.value })}
-                  className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] font-medium text-m3-on-surface-variant">
-                  Button label
-                </span>
-                <input
-                  type="text"
-                  value={design.buttonLabel}
-                  onChange={(e) => onUpdateDesign({ buttonLabel: e.target.value })}
-                  className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1 sm:col-span-2">
-                <span className="text-[11px] font-medium text-m3-on-surface-variant">Title</span>
-                <input
-                  type="text"
-                  value={design.title}
-                  onChange={(e) => onUpdateDesign({ title: e.target.value })}
-                  className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1 sm:col-span-2">
-                <span className="text-[11px] font-medium text-m3-on-surface-variant">
-                  Subtitle
-                </span>
-                <input
-                  type="text"
-                  value={design.subtitle}
-                  onChange={(e) => onUpdateDesign({ subtitle: e.target.value })}
-                  className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
-                />
-              </label>
-
-              <div className="flex flex-col gap-2 rounded-2xl border border-m3-outline-variant/60 bg-m3-surface p-3.5 sm:col-span-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-m3-primary">
-                    Link &amp; installed app target
-                  </span>
-                  {(design.url || design.targetPackage) && (
-                    <button
-                      type="button"
-                      data-testid="inspector-test-launch"
-                      onClick={() => handleLaunchWidget(design)}
-                      className="inline-flex items-center gap-1 rounded-full bg-m3-primary-container px-2.5 py-0.5 text-[10px] font-semibold text-m3-on-primary-container"
-                    >
-                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                      Test open
-                    </button>
-                  )}
-                </div>
-                <input
-                  type="text"
-                  data-testid="inspector-url-input"
-                  value={design.url}
-                  onChange={(e) => onUpdateDesign({ url: e.target.value })}
-                  placeholder="https://m.youtube.com/... or spotify:... / obsidian://..."
-                  className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface-low px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
-                />
-                <div className="flex flex-wrap items-center gap-2">
+              {(design.url || design.targetPackage || design.targetActivity) && (
+                <div className="flex items-center justify-between gap-3 rounded-2xl border border-m3-outline-variant/60 bg-m3-surface px-3.5 py-2.5 sm:col-span-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold text-m3-primary">Active link / app target</div>
+                    <div className="truncate text-xs text-m3-on-surface">
+                      {describeLinkTarget(design)}
+                    </div>
+                  </div>
                   <button
                     type="button"
-                    data-testid="inspector-pick-app"
-                    onClick={() => setAppPickerTarget('inspector')}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-full border border-m3-outline-variant bg-m3-surface-low px-3 text-xs font-medium text-m3-on-surface hover:bg-m3-surface-container"
+                    data-testid="inspector-test-launch"
+                    onClick={() => handleLaunchWidget(design)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-m3-primary-container px-3 py-1.5 text-xs font-semibold text-m3-on-primary-container"
                   >
-                    <AppWindow className="h-3.5 w-3.5" aria-hidden="true" />
-                    {design.targetPackage
-                      ? `App: ${design.targetAppName || design.targetPackage}`
-                      : 'Pick installed phone app'}
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    Test open
                   </button>
-                  {design.targetPackage && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateDesign({ targetPackage: '', targetAppName: '' })
-                      }
-                      className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs text-m3-on-surface-variant hover:text-m3-on-surface"
-                    >
-                      <X className="h-3.5 w-3.5" aria-hidden="true" />
-                      Clear app
-                    </button>
-                  )}
                 </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {OPEN_MODES.map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      data-testid={`inspector-open-mode-${m.id}`}
-                      onClick={() => onUpdateDesign({ openMode: m.id })}
-                      className={`rounded-xl py-1.5 text-xs font-medium transition-colors ${
-                        (design.openMode || 'auto') === m.id
-                          ? 'bg-m3-primary text-m3-on-primary'
-                          : 'border border-m3-outline-variant bg-m3-surface text-m3-on-surface-variant hover:text-m3-on-surface'
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex flex-col gap-1.5 sm:col-span-2">
-                <span className="text-[11px] font-medium text-m3-on-surface-variant">
-                  Visual style
-                </span>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {VISUAL_STYLES.map((st) => (
-                    <button
-                      key={st.id}
-                      type="button"
-                      onClick={() => onUpdateDesign({ visualStyle: st.id })}
-                      className={`rounded-xl py-1.5 text-xs font-medium transition-colors ${
-                        (design.visualStyle || 'bento') === st.id
-                          ? 'bg-m3-primary text-m3-on-primary'
-                          : 'border border-m3-outline-variant bg-m3-surface text-m3-on-surface-variant hover:text-m3-on-surface'
-                      }`}
-                    >
-                      {st.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {design.kind === 'progress' && (
-                <>
-                  <label className="flex flex-col gap-1.5 sm:col-span-2">
-                    <div className="flex items-center justify-between text-[11px] font-medium text-m3-on-surface-variant">
-                      <span>Progress percent</span>
-                      <span className="font-mono tabular-nums text-m3-on-surface">
-                        {design.progressPercent}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      value={design.progressPercent}
-                      onChange={(e) => {
-                        const pct = Number(e.target.value);
-                        const safeTarget = Math.max(1, design.targetValue || 100);
-                        const current = Math.round((pct / 100) * safeTarget);
-                        onUpdateDesign({
-                          progressPercent: pct,
-                          currentValue: current,
-                          metricValue: safeTarget !== 100 ? `${current}/${safeTarget}` : `${pct}%`,
-                        });
-                      }}
-                      className="accent-[var(--m3-primary)]"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-m3-on-surface-variant">
-                      Goal target
-                    </span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={10000}
-                      value={design.targetValue}
-                      onChange={(e) => {
-                        const target = Math.max(1, Number(e.target.value) || 1);
-                        const cur = Math.min(design.currentValue, target);
-                        onUpdateDesign({
-                          targetValue: target,
-                          currentValue: cur,
-                          progressPercent: Math.round((cur * 100) / target),
-                        });
-                      }}
-                      className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-m3-on-surface-variant">
-                      +/− step
-                    </span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={1000}
-                      value={design.stepSize}
-                      onChange={(e) =>
-                        onUpdateDesign({ stepSize: Math.max(1, Number(e.target.value) || 1) })
-                      }
-                      className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
-                    />
-                  </label>
-                </>
               )}
 
-              {design.kind === 'metric' && (
-                <>
-                  <label className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-m3-on-surface-variant">
-                      Metric value
-                    </span>
-                    <input
-                      type="text"
-                      value={design.metricValue}
-                      onChange={(e) => onUpdateDesign({ metricValue: e.target.value })}
-                      className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-m3-on-surface-variant">
-                      Metric label
-                    </span>
-                    <input
-                      type="text"
-                      value={design.metricLabel}
-                      onChange={(e) => onUpdateDesign({ metricLabel: e.target.value })}
-                      className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
-                    />
-                  </label>
-                </>
-              )}
-
-              <div className="flex flex-col gap-1.5 sm:col-span-2">
-                <span className="text-[11px] font-medium text-m3-on-surface-variant">
-                  Live data feed (no API key)
+              <button
+                type="button"
+                data-testid="inspector-appearance-toggle"
+                aria-expanded={showInspectorAppearance}
+                onClick={() => setShowInspectorAppearance((prev) => !prev)}
+                className="flex items-center justify-between rounded-2xl border border-m3-outline-variant/60 bg-m3-surface px-3.5 py-2.5 text-left text-xs font-semibold text-m3-on-surface transition-colors hover:bg-m3-surface-container sm:col-span-2"
+              >
+                <span>
+                  Appearance, layout &amp; link ({LAYOUT_MODES.find((l) => l.id === design.layoutMode)?.label || design.layoutMode})
                 </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {LIVE_SOURCES.map((src) => (
-                    <button
-                      key={src.id}
-                      type="button"
-                      onClick={() => onUpdateDesign({ liveSource: src.id })}
-                      className={`rounded-full px-3 py-1 text-[11px] font-medium transition-colors ${
-                        (design.liveSource || 'none') === src.id
-                          ? 'bg-m3-secondary-container text-m3-on-secondary-container'
-                          : 'border border-m3-outline-variant text-m3-on-surface-variant hover:text-m3-on-surface'
-                      }`}
-                    >
-                      {src.label}
-                    </button>
-                  ))}
-                </div>
-                {design.liveSource === 'weather' && (
-                  <div className="mt-1 flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={design.liveCity || ''}
-                      onChange={(e) => onUpdateDesign({ liveCity: e.target.value })}
-                      placeholder="City name (e.g. Tokyo)"
-                      className="h-9 flex-1 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleRefreshLive(design)}
-                      disabled={refreshingLive}
-                      className="h-9 shrink-0 rounded-full bg-m3-primary px-4 text-xs font-semibold text-m3-on-primary disabled:opacity-60"
-                    >
-                      {refreshingLive ? 'Syncing…' : 'Sync'}
-                    </button>
-                  </div>
+                {showInspectorAppearance ? (
+                  <ChevronUp className="h-4 w-4 text-m3-on-surface-variant" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 text-m3-on-surface-variant" aria-hidden="true" />
                 )}
-              </div>
+              </button>
 
-              {design.colorMode !== 'dynamic' && (
-                <div className="flex flex-wrap items-center gap-4 pt-1 sm:col-span-2">
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-m3-on-surface-variant">
-                    <span>Card</span>
+              {showInspectorAppearance && (
+                <>
+                  <div className="flex flex-col gap-1.5 sm:col-span-2">
+                    <span className="text-[11px] font-medium text-m3-on-surface-variant">
+                      Layout architecture
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {LAYOUT_MODES.map((lay) => (
+                        <button
+                          key={lay.id}
+                          type="button"
+                          onClick={() => onUpdateDesign({ layoutMode: lay.id })}
+                          className={`rounded-xl px-3 py-1.5 text-xs font-medium transition-colors ${
+                            design.layoutMode === lay.id
+                              ? 'bg-m3-primary text-m3-on-primary'
+                              : 'border border-m3-outline-variant bg-m3-surface text-m3-on-surface-variant hover:text-m3-on-surface'
+                          }`}
+                        >
+                          {lay.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5 sm:col-span-2">
+                    <span className="text-[11px] font-medium text-m3-on-surface-variant">
+                      Surface finish
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {SURFACE_FINISHES.map((fin) => (
+                        <button
+                          key={fin.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateDesign({
+                              surfaceFinish: fin.id,
+                              visualStyle: fin.visualStyle,
+                            })
+                          }
+                          className={`rounded-xl px-3 py-1.5 text-xs font-medium transition-colors ${
+                            design.surfaceFinish === fin.id
+                              ? 'bg-m3-primary text-m3-on-primary'
+                              : 'border border-m3-outline-variant bg-m3-surface text-m3-on-surface-variant hover:text-m3-on-surface'
+                          }`}
+                        >
+                          {fin.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5 sm:col-span-2">
+                    <span className="text-[11px] font-medium text-m3-on-surface-variant">
+                      Corners
+                    </span>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {CORNER_STYLES.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => onUpdateDesign({ cornerStyle: c.id })}
+                          className={`rounded-xl py-1.5 text-xs font-medium transition-colors ${
+                            design.cornerStyle === c.id
+                              ? 'bg-m3-secondary-container text-m3-on-secondary-container'
+                              : 'border border-m3-outline-variant bg-m3-surface text-m3-on-surface-variant hover:text-m3-on-surface'
+                          }`}
+                        >
+                          {c.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] font-medium text-m3-on-surface-variant">Eyebrow</span>
                     <input
-                      type="color"
-                      value={design.backgroundColor}
-                      onChange={(e) => onUpdateDesign({ backgroundColor: e.target.value })}
-                      className="h-7 w-7 cursor-pointer rounded-full border border-m3-outline-variant p-0"
+                      type="text"
+                      value={design.eyebrow}
+                      onChange={(e) => onUpdateDesign({ eyebrow: e.target.value })}
+                      className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
                     />
                   </label>
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-m3-on-surface-variant">
-                    <span>Accent</span>
+
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] font-medium text-m3-on-surface-variant">
+                      Button label
+                    </span>
                     <input
-                      type="color"
-                      value={design.accentColor}
-                      onChange={(e) => onUpdateDesign({ accentColor: e.target.value })}
-                      className="h-7 w-7 cursor-pointer rounded-full border border-m3-outline-variant p-0"
+                      type="text"
+                      value={design.buttonLabel}
+                      onChange={(e) => onUpdateDesign({ buttonLabel: e.target.value })}
+                      className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
                     />
                   </label>
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-m3-on-surface-variant">
-                    <span>Text</span>
+
+                  <label className="flex flex-col gap-1 sm:col-span-2">
+                    <span className="text-[11px] font-medium text-m3-on-surface-variant">Header title</span>
                     <input
-                      type="color"
-                      value={design.textColor}
-                      onChange={(e) => onUpdateDesign({ textColor: e.target.value })}
-                      className="h-7 w-7 cursor-pointer rounded-full border border-m3-outline-variant p-0"
+                      type="text"
+                      value={design.title}
+                      onChange={(e) => onUpdateDesign({ title: e.target.value })}
+                      className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
                     />
                   </label>
-                </div>
+
+                  <label className="flex flex-col gap-1 sm:col-span-2">
+                    <span className="text-[11px] font-medium text-m3-on-surface-variant">
+                      Subtitle
+                    </span>
+                    <input
+                      type="text"
+                      value={design.subtitle}
+                      onChange={(e) => onUpdateDesign({ subtitle: e.target.value })}
+                      className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
+                    />
+                  </label>
+
+                  <div className="flex flex-col gap-2 rounded-2xl border border-m3-outline-variant/60 bg-m3-surface p-3.5 sm:col-span-2">
+                    <span className="text-[11px] font-semibold text-m3-primary">
+                      Link &amp; installed app target
+                    </span>
+                    <input
+                      type="text"
+                      data-testid="inspector-url-input"
+                      value={design.url}
+                      onChange={(e) => onUpdateDesign({ url: e.target.value })}
+                      placeholder="Optional link, or pick an app / in-app shortcut below…"
+                      className="h-9 rounded-xl border border-m3-outline-variant bg-m3-surface-low px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid="inspector-pick-app"
+                        onClick={() => setAppPickerTarget('inspector')}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-full border border-m3-outline-variant bg-m3-surface-low px-3 text-xs font-medium text-m3-on-surface hover:bg-m3-surface-container"
+                      >
+                        {design.targetShortcutLabel || design.targetActivity ? (
+                          <Zap className="h-3.5 w-3.5 text-m3-primary" aria-hidden="true" />
+                        ) : (
+                          <AppWindow className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        {design.targetPackage || design.targetActivity
+                          ? `${design.targetAppName || design.targetPackage}${
+                              design.targetShortcutLabel || design.targetActivity
+                                ? ` · ${
+                                    design.targetShortcutLabel ||
+                                    (design.targetActivity || '').split('.').pop()?.split('$').pop()
+                                  }`
+                                : ''
+                            }`
+                          : 'Pick app or in-app shortcut'}
+                      </button>
+                      {(design.targetPackage || design.targetActivity || design.targetShortcutLabel) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateDesign({
+                              targetPackage: '',
+                              targetAppName: '',
+                              targetActivity: '',
+                              targetShortcutLabel: '',
+                            })
+                          }
+                          className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs text-m3-on-surface-variant hover:text-m3-on-surface"
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          Clear app
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {OPEN_MODES.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          data-testid={`inspector-open-mode-${m.id}`}
+                          onClick={() => onUpdateDesign({ openMode: m.id })}
+                          className={`rounded-xl py-1.5 text-xs font-medium transition-colors ${
+                            (design.openMode || 'auto') === m.id
+                              ? 'bg-m3-primary text-m3-on-primary'
+                              : 'border border-m3-outline-variant bg-m3-surface text-m3-on-surface-variant hover:text-m3-on-surface'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5 sm:col-span-2">
+                    <span className="text-[11px] font-medium text-m3-on-surface-variant">
+                      Live data feed (no API key)
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {LIVE_SOURCES.map((src) => (
+                        <button
+                          key={src.id}
+                          type="button"
+                          onClick={() => onUpdateDesign({ liveSource: src.id })}
+                          className={`rounded-full px-3 py-1 text-[11px] font-medium transition-colors ${
+                            (design.liveSource || 'none') === src.id
+                              ? 'bg-m3-secondary-container text-m3-on-secondary-container'
+                              : 'border border-m3-outline-variant text-m3-on-surface-variant hover:text-m3-on-surface'
+                          }`}
+                        >
+                          {src.label}
+                        </button>
+                      ))}
+                    </div>
+                    {design.liveSource === 'weather' && (
+                      <div className="mt-1 flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={design.liveCity || ''}
+                          onChange={(e) => onUpdateDesign({ liveCity: e.target.value })}
+                          placeholder="City name (e.g. Tokyo)"
+                          className="h-9 flex-1 rounded-xl border border-m3-outline-variant bg-m3-surface px-3 text-xs text-m3-on-surface outline-none focus:border-m3-primary"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleRefreshLive(design)}
+                          disabled={refreshingLive}
+                          className="h-9 shrink-0 rounded-full bg-m3-primary px-4 text-xs font-semibold text-m3-on-primary disabled:opacity-60"
+                        >
+                          {refreshingLive ? 'Syncing…' : 'Sync'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {design.colorMode !== 'dynamic' && (
+                    <div className="flex flex-wrap items-center gap-4 pt-1 sm:col-span-2">
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-m3-on-surface-variant">
+                        <span>Card</span>
+                        <input
+                          type="color"
+                          value={design.backgroundColor}
+                          onChange={(e) => onUpdateDesign({ backgroundColor: e.target.value })}
+                          className="h-7 w-7 cursor-pointer rounded-full border border-m3-outline-variant p-0"
+                        />
+                      </label>
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-m3-on-surface-variant">
+                        <span>Accent</span>
+                        <input
+                          type="color"
+                          value={design.accentColor}
+                          onChange={(e) => onUpdateDesign({ accentColor: e.target.value })}
+                          className="h-7 w-7 cursor-pointer rounded-full border border-m3-outline-variant p-0"
+                        />
+                      </label>
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-m3-on-surface-variant">
+                        <span>Text</span>
+                        <input
+                          type="color"
+                          value={design.textColor}
+                          onChange={(e) => onUpdateDesign({ textColor: e.target.value })}
+                          className="h-7 w-7 cursor-pointer rounded-full border border-m3-outline-variant p-0"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -3908,7 +4037,7 @@ export function AndroidAppPreview({
         </div>
       </div>
 
-      {/* Installed Phone Apps & Deep-Link Picker Modal */}
+      {/* Installed Phone Apps & In-App Shortcuts Picker Modal */}
       <AnimatePresence>
         {appPickerTarget !== null && (
           <motion.div
@@ -3916,7 +4045,10 @@ export function AndroidAppPreview({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
-            onClick={() => setAppPickerTarget(null)}
+            onClick={() => {
+              setAppPickerTarget(null);
+              setInspectingApp(null);
+            }}
           >
             <motion.div
               data-testid="installed-app-picker-modal"
@@ -3925,26 +4057,77 @@ export function AndroidAppPreview({
               exit={{ opacity: 0, scale: 0.96, y: 10 }}
               transition={STUDIO_SPRING}
               onClick={(e) => e.stopPropagation()}
-              className="flex max-h-[82vh] w-full max-w-md flex-col gap-3 overflow-hidden rounded-3xl border border-m3-outline-variant bg-m3-surface-low p-5 shadow-2xl"
+              className="flex max-h-[84vh] w-full max-w-md flex-col gap-3 overflow-hidden rounded-3xl border border-m3-outline-variant bg-m3-surface-low p-5 shadow-2xl"
             >
               <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h3 className="font-display text-base font-semibold text-m3-on-surface">
-                    Pick installed phone app
-                  </h3>
-                  <p className="text-xs text-m3-on-surface-variant">
-                    Launch an app directly or jump to a specific deep-link screen inside it.
-                  </p>
+                <div className="flex min-w-0 items-center gap-2">
+                  {inspectingApp && (
+                    <button
+                      type="button"
+                      aria-label="Back to apps"
+                      onClick={() => {
+                        setInspectingApp(null);
+                        setAppSearch('');
+                      }}
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-m3-surface-container text-m3-on-surface"
+                    >
+                      <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  )}
+                  <div className="min-w-0">
+                    <h3 className="truncate font-display text-base font-semibold text-m3-on-surface">
+                      {inspectingApp
+                        ? `Screens in ${inspectingApp.appName}`
+                        : 'Apps & in-app shortcuts'}
+                    </h3>
+                    <p className="text-xs text-m3-on-surface-variant">
+                      {inspectingApp
+                        ? 'Open a specific internal screen or Android shortcut — no link needed.'
+                        : 'Open an app directly, browse internal screens, or launch an Android shortcut.'}
+                    </p>
+                  </div>
                 </div>
                 <button
                   type="button"
                   aria-label="Close app picker"
-                  onClick={() => setAppPickerTarget(null)}
-                  className="flex h-8 w-8 items-center justify-center rounded-full bg-m3-surface-container text-m3-on-surface-variant hover:text-m3-on-surface"
+                  onClick={() => {
+                    setAppPickerTarget(null);
+                    setInspectingApp(null);
+                  }}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-m3-surface-container text-m3-on-surface-variant hover:text-m3-on-surface"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
+
+              {!inspectingApp && (
+                <div className="grid grid-cols-2 gap-1 rounded-full bg-m3-surface-container p-1">
+                  <button
+                    type="button"
+                    data-testid="app-picker-tab-apps"
+                    onClick={() => setAppPickerTab('apps')}
+                    className={`rounded-full py-1.5 text-xs font-semibold transition-colors ${
+                      appPickerTab === 'apps'
+                        ? 'bg-m3-primary text-m3-on-primary'
+                        : 'text-m3-on-surface-variant hover:text-m3-on-surface'
+                    }`}
+                  >
+                    Installed apps
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="app-picker-tab-shortcuts"
+                    onClick={() => setAppPickerTab('shortcuts')}
+                    className={`rounded-full py-1.5 text-xs font-semibold transition-colors ${
+                      appPickerTab === 'shortcuts'
+                        ? 'bg-m3-primary text-m3-on-primary'
+                        : 'text-m3-on-surface-variant hover:text-m3-on-surface'
+                    }`}
+                  >
+                    In-app shortcuts
+                  </button>
+                </div>
+              )}
 
               <div className="flex h-10 items-center gap-2 rounded-2xl border border-m3-outline-variant bg-m3-surface px-3">
                 <Search className="h-4 w-4 shrink-0 text-m3-on-surface-variant" aria-hidden="true" />
@@ -3953,71 +4136,196 @@ export function AndroidAppPreview({
                   data-testid="app-picker-search"
                   value={appSearch}
                   onChange={(e) => setAppSearch(e.target.value)}
-                  placeholder="Search installed apps or package ID…"
+                  placeholder={
+                    inspectingApp
+                      ? `Filter screens inside ${inspectingApp.appName}…`
+                      : appPickerTab === 'shortcuts'
+                        ? 'Search in-app screens & shortcut pickers…'
+                        : 'Search installed apps or package ID…'
+                  }
                   className="min-w-0 flex-1 bg-transparent text-xs text-m3-on-surface outline-none"
                 />
               </div>
 
               <div className="studio-scroll flex flex-1 flex-col gap-2 overflow-y-auto pr-1">
-                {SIMULATED_INSTALLED_APPS.filter((app) => {
-                  const q = appSearch.trim().toLowerCase();
-                  if (!q) return true;
-                  return (
-                    app.appName.toLowerCase().includes(q) ||
-                    app.packageName.toLowerCase().includes(q) ||
-                    app.category.toLowerCase().includes(q)
-                  );
-                }).map((app) => (
-                  <div
-                    key={app.packageName}
-                    data-testid={`app-picker-item-${app.packageName}`}
-                    className="flex flex-col gap-2 rounded-2xl border border-m3-outline-variant/60 bg-m3-surface p-3"
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-sm font-semibold text-m3-on-surface">
-                            {app.appName}
-                          </span>
-                          <span className="rounded-full bg-m3-surface-container px-2 py-0.5 text-[10px] font-medium text-m3-on-surface-variant">
-                            {app.category}
-                          </span>
-                        </div>
-                        <div className="truncate font-mono text-[11px] text-m3-on-surface-variant">
-                          {app.packageName}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => applySelectedApp(app.packageName, app.appName)}
-                        className="shrink-0 rounded-full bg-m3-primary px-3 py-1.5 text-xs font-semibold text-m3-on-primary"
-                      >
-                        Select
-                      </button>
-                    </div>
-                    {app.exampleDeepLink && (
-                      <div className="flex flex-wrap items-center gap-1.5">
+                {inspectingApp ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        applySelectedApp(inspectingApp.packageName, inspectingApp.appName)
+                      }
+                      className="flex items-center justify-between rounded-2xl bg-m3-primary-container px-3.5 py-2.5 text-left text-xs font-semibold text-m3-on-primary-container"
+                    >
+                      <span>Open {inspectingApp.appName} home screen</span>
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                    {inspectingApp.inAppScreens
+                      .filter((scr) => {
+                        const q = appSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          scr.label.toLowerCase().includes(q) ||
+                          scr.activityName.toLowerCase().includes(q)
+                        );
+                      })
+                      .map((scr) => (
                         <button
+                          key={`${scr.activityName}-${scr.label}`}
                           type="button"
-                          data-testid={`app-picker-deeplink-${app.packageName}`}
+                          data-testid={`app-screen-item-${scr.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
                           onClick={() =>
-                            applySelectedApp(app.packageName, app.appName, app.exampleDeepLink)
+                            applySelectedApp(inspectingApp.packageName, inspectingApp.appName, {
+                              activityName: scr.shortcutUri ? '' : scr.activityName,
+                              shortcutLabel: scr.label,
+                              shortcutUri: scr.shortcutUri,
+                            })
                           }
-                          className="max-w-full truncate rounded-full border border-m3-outline-variant/70 bg-m3-surface-low px-2.5 py-1 text-[10px] font-medium text-m3-on-surface hover:border-m3-primary"
-                          title={app.exampleDeepLink}
+                          className="flex items-center justify-between gap-2 rounded-2xl border border-m3-outline-variant/60 bg-m3-surface px-3.5 py-2.5 text-left hover:border-m3-primary"
                         >
-                          Use deep link:{' '}
-                          <span className="font-mono opacity-80">{app.exampleDeepLink}</span>
-                        </button>
-                        {app.deepLinkHint && (
-                          <span className="text-[10px] text-m3-on-surface-variant">
-                            {app.deepLinkHint}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <Zap className="h-3.5 w-3.5 shrink-0 text-m3-primary" aria-hidden="true" />
+                              <span className="truncate text-xs font-semibold text-m3-on-surface">
+                                {scr.label}
+                              </span>
+                            </div>
+                            <div className="truncate font-mono text-[10px] text-m3-on-surface-variant">
+                              {scr.shortcutUri || scr.activityName}
+                            </div>
+                          </div>
+                          <span className="shrink-0 rounded-full bg-m3-surface-container px-2 py-0.5 text-[10px] font-medium text-m3-on-surface-variant">
+                            {scr.kind === 'shortcut' ? 'Shortcut' : 'Screen'}
                           </span>
-                        )}
+                        </button>
+                      ))}
+                  </>
+                ) : appPickerTab === 'shortcuts' ? (
+                  SIMULATED_INSTALLED_APPS.flatMap((app) =>
+                    app.inAppScreens.map((scr) => ({ app, scr }))
+                  )
+                    .filter(({ app, scr }) => {
+                      const q = appSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        app.appName.toLowerCase().includes(q) ||
+                        scr.label.toLowerCase().includes(q) ||
+                        scr.activityName.toLowerCase().includes(q)
+                      );
+                    })
+                    .map(({ app, scr }) => (
+                      <button
+                        key={`${app.packageName}-${scr.label}`}
+                        type="button"
+                        data-testid={`shortcut-picker-item-${app.packageName}-${scr.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+                        onClick={() =>
+                          applySelectedApp(app.packageName, app.appName, {
+                            activityName: scr.shortcutUri ? '' : scr.activityName,
+                            shortcutLabel: scr.label,
+                            shortcutUri: scr.shortcutUri,
+                          })
+                        }
+                        className="flex items-center justify-between gap-2 rounded-2xl border border-m3-outline-variant/60 bg-m3-surface px-3.5 py-2.5 text-left hover:border-m3-primary"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-m3-secondary-container text-m3-on-secondary-container">
+                            <Zap className="h-4 w-4" aria-hidden="true" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-semibold text-m3-on-surface">
+                              {scr.label}
+                            </div>
+                            <div className="truncate text-[11px] text-m3-on-surface-variant">
+                              {app.appName} ·{' '}
+                              <span className="font-mono text-[10px]">
+                                {scr.shortcutUri ? 'Android shortcut' : scr.activityName.split('.').pop()}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <span className="shrink-0 rounded-full bg-m3-primary-container px-2.5 py-1 text-[10px] font-semibold text-m3-on-primary-container">
+                          Use
+                        </span>
+                      </button>
+                    ))
+                ) : (
+                  SIMULATED_INSTALLED_APPS.filter((app) => {
+                    const q = appSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      app.appName.toLowerCase().includes(q) ||
+                      app.packageName.toLowerCase().includes(q) ||
+                      app.category.toLowerCase().includes(q)
+                    );
+                  }).map((app) => (
+                    <div
+                      key={app.packageName}
+                      data-testid={`app-picker-item-${app.packageName}`}
+                      className="flex flex-col gap-2 rounded-2xl border border-m3-outline-variant/60 bg-m3-surface p-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-sm font-semibold text-m3-on-surface">
+                              {app.appName}
+                            </span>
+                            <span className="rounded-full bg-m3-surface-container px-2 py-0.5 text-[10px] font-medium text-m3-on-surface-variant">
+                              {app.category}
+                            </span>
+                          </div>
+                          <div className="truncate font-mono text-[11px] text-m3-on-surface-variant">
+                            {app.packageName}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {app.inAppScreens.length > 0 && (
+                            <button
+                              type="button"
+                              data-testid={`app-picker-screens-${app.packageName}`}
+                              onClick={() => {
+                                setInspectingApp(app);
+                                setAppSearch('');
+                              }}
+                              className="rounded-full border border-m3-outline-variant bg-m3-surface-low px-2.5 py-1.5 text-xs font-semibold text-m3-on-surface hover:border-m3-primary"
+                            >
+                              Screens ({app.inAppScreens.length})
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => applySelectedApp(app.packageName, app.appName)}
+                            className="rounded-full bg-m3-primary px-3 py-1.5 text-xs font-semibold text-m3-on-primary"
+                          >
+                            Select
+                          </button>
+                        </div>
                       </div>
-                    )}
-                  </div>
-                ))}
+                      {app.exampleDeepLink && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            data-testid={`app-picker-deeplink-${app.packageName}`}
+                            onClick={() =>
+                              applySelectedApp(app.packageName, app.appName, {
+                                shortcutUri: app.exampleDeepLink,
+                              })
+                            }
+                            className="max-w-full truncate rounded-full border border-m3-outline-variant/70 bg-m3-surface-low px-2.5 py-1 text-[10px] font-medium text-m3-on-surface hover:border-m3-primary"
+                            title={app.exampleDeepLink}
+                          >
+                            Use deep link:{' '}
+                            <span className="font-mono opacity-80">{app.exampleDeepLink}</span>
+                          </button>
+                          {app.deepLinkHint && (
+                            <span className="text-[10px] text-m3-on-surface-variant">
+                              {app.deepLinkHint}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
               </div>
 
               <div className="flex items-center gap-2 border-t border-m3-outline-variant/50 pt-3">

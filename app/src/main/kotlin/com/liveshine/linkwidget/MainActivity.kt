@@ -1,5 +1,6 @@
 package com.liveshine.linkwidget
 
+import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
@@ -53,9 +54,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -74,9 +78,11 @@ import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -121,12 +127,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -140,6 +149,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.liveshine.linkwidget.ui.theme.WidgetStudioTheme
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -147,6 +158,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -189,11 +201,13 @@ private fun WidgetStudioApp(
     var openMode by remember { mutableStateOf(WidgetDesign.OPEN_AUTO) }
     var targetPackage by remember { mutableStateOf("") }
     var targetAppName by remember { mutableStateOf("") }
+    var targetActivity by remember { mutableStateOf("") }
+    var targetShortcutLabel by remember { mutableStateOf("") }
     var prompt by remember { mutableStateOf("") }
-    var template by remember { mutableStateOf("auto") }
-    var visualStyle by remember { mutableStateOf("auto") }
+    var layoutHint by remember { mutableStateOf("auto") }
+    var finishHint by remember { mutableStateOf("auto") }
     var sizePreset by remember { mutableStateOf("4x2") }
-    var colorMode by remember { mutableStateOf(WidgetDesign.COLOR_DYNAMIC) }
+    var colorMode by remember { mutableStateOf(WidgetDesign.COLOR_AI) }
     var imageUri by remember { mutableStateOf("") }
     var isFetchingLink by remember { mutableStateOf(false) }
     var isGenerating by remember { mutableStateOf(false) }
@@ -457,15 +471,21 @@ private fun WidgetStudioApp(
                 onOpenModeChange = { openMode = it },
                 targetPackage = targetPackage,
                 targetAppName = targetAppName,
-                onSelectTargetApp = { pkg, appName, suggestedUri ->
+                targetActivity = targetActivity,
+                targetShortcutLabel = targetShortcutLabel,
+                onSelectTargetApp = { pkg, appName, activity, shortcutLabel, suggestedUri ->
                     targetPackage = pkg
                     targetAppName = appName
-                    if (!suggestedUri.isNullOrBlank() && url.isBlank()) {
+                    targetActivity = activity
+                    targetShortcutLabel = shortcutLabel
+                    if (!suggestedUri.isNullOrBlank() && (url.isBlank() || suggestedUri.startsWith("intent:", ignoreCase = true))) {
                         url = suggestedUri
+                    } else if (pkg.isBlank() && activity.isBlank() && url.startsWith("intent:", ignoreCase = true)) {
+                        url = ""
                     }
-                    if (pkg.isNotBlank() && openMode == WidgetDesign.OPEN_AUTO) {
+                    if ((pkg.isNotBlank() || activity.isNotBlank()) && openMode == WidgetDesign.OPEN_AUTO) {
                         openMode = WidgetDesign.OPEN_APP
-                    } else if (pkg.isBlank() && openMode == WidgetDesign.OPEN_APP && WidgetDesign.isWebUrl(WidgetDesign.normalizeTargetUri(url))) {
+                    } else if (pkg.isBlank() && activity.isBlank() && openMode == WidgetDesign.OPEN_APP && WidgetDesign.isWebUrl(WidgetDesign.normalizeTargetUri(url))) {
                         openMode = WidgetDesign.OPEN_AUTO
                     }
                 },
@@ -503,10 +523,10 @@ private fun WidgetStudioApp(
                 },
                 prompt = prompt,
                 onPromptChange = { prompt = it },
-                template = template,
-                onTemplateSelect = { selected -> template = selected },
-                visualStyle = visualStyle,
-                onVisualStyleSelect = { selected -> visualStyle = selected },
+                layoutHint = layoutHint,
+                onLayoutHintSelect = { selected -> layoutHint = selected },
+                finishHint = finishHint,
+                onFinishHintSelect = { selected -> finishHint = selected },
                 sizePreset = sizePreset,
                 onSizeChange = { sizePreset = it },
                 colorMode = colorMode,
@@ -542,20 +562,22 @@ private fun WidgetStudioApp(
                                                 targetAppName.isNotBlank() && safeUrl.isNotBlank() -> "Widget opening $targetAppName to $safeUrl"
                                                 targetAppName.isNotBlank() -> "Quick launch widget for $targetAppName"
                                                 safeUrl.isNotBlank() -> "Styled link widget for $safeUrl"
-                                                else -> "Clean Material 3 widget."
+                                                else -> "Clean bespoke Material 3 widget."
                                             }
                                         },
                                         metadata = meta,
                                         imageUri = imageUri,
                                         sizePreset = sizePreset,
-                                        templateHint = template,
-                                        visualStyleHint = visualStyle,
+                                        layoutHint = layoutHint,
+                                        finishHint = finishHint,
                                         colorMode = colorMode,
                                         isDarkTheme = darkTheme,
                                         effort = activeEffort,
                                         openModeHint = openMode,
                                         targetPackageHint = targetPackage,
-                                        targetAppNameHint = targetAppName
+                                        targetAppNameHint = targetAppName,
+                                        targetActivityHint = targetActivity,
+                                        targetShortcutLabelHint = targetShortcutLabel
                                     )
                                     val cachedPath = WidgetImageCache.cacheIfNeeded(context, outcome.design)
                                     outcome.design.copy(
@@ -563,6 +585,8 @@ private fun WidgetStudioApp(
                                         openMode = if (openMode != WidgetDesign.OPEN_AUTO) openMode else outcome.design.openMode,
                                         targetPackage = targetPackage,
                                         targetAppName = targetAppName,
+                                        targetActivity = targetActivity,
+                                        targetShortcutLabel = targetShortcutLabel,
                                         cachedImagePath = cachedPath,
                                         createdByAi = true
                                     ) to outcome.usedModel
@@ -607,6 +631,8 @@ private fun WidgetStudioApp(
                     val normalizedEdited = edited.copy(
                         url = WidgetDesign.normalizeTargetUri(edited.url).let { if (WidgetDesign.isSafeTargetUri(it)) it else "" },
                         targetPackage = WidgetDesign.sanitizePackageName(edited.targetPackage),
+                        targetActivity = WidgetDesign.sanitizeActivityName(edited.targetActivity),
+                        targetShortcutLabel = edited.targetShortcutLabel.trim().take(48),
                         openMode = WidgetDesign.sanitizeOpenMode(edited.openMode)
                     )
                     WidgetPreferences.updateWidgetAndLibrary(context, -1, normalizedEdited)
@@ -651,7 +677,17 @@ private fun WidgetStudioApp(
                 onDuplicate = { original ->
                     val copy = original.copy(
                         id = "w_${System.currentTimeMillis()}_${(100..999).random()}",
-                        title = "${original.title} copy".take(46)
+                        title = "${original.title} copy".take(46),
+                        blocks = original.blocks.map { b ->
+                            b.copy(
+                                days = b.days.map { it.copy() },
+                                items = b.items.map { it.copy() },
+                                points = b.points.toList(),
+                                entries = b.entries.toList(),
+                                tiles = b.tiles.map { it.copy() }
+                            )
+                        },
+                        customProps = original.customProps.map { it.copy(options = it.options.toList()) }
                     )
                     WidgetPreferences.saveLatest(context, copy)
                     recent = WidgetPreferences.getRecent(context)
@@ -667,11 +703,17 @@ private fun WidgetStudioApp(
                     recent = WidgetPreferences.getRecent(context)
                     if (latest?.id == design.id) latest = recent.firstOrNull()
                 },
+                onClearAll = {
+                    WidgetPreferences.clearAll(context)
+                    recent = emptyList()
+                    latest = null
+                    scope.launch { snackbar.showSnackbar("Cleared all widgets from library.") }
+                },
                 onRestoreExamples = {
                     val examples = WidgetPreferences.restoreExamples(context)
                     recent = examples
                     latest = examples.firstOrNull()
-                    scope.launch { snackbar.showSnackbar("Restored 4 example widgets.") }
+                    scope.launch { snackbar.showSnackbar("Loaded 5 AI-generated test widgets.") }
                 }
             )
 
@@ -834,6 +876,110 @@ private fun rememberUriBitmap(rawUri: String): Bitmap? {
     return bitmap
 }
 
+private data class CreativeSparkItem(
+    val id: String,
+    val label: String,
+    val prompt: String,
+    val layoutHint: String = "auto",
+    val finishHint: String = "auto",
+    val url: String = "",
+    val openMode: String = WidgetDesign.OPEN_AUTO,
+    val targetPackage: String = "",
+    val targetAppName: String = "",
+    val targetActivity: String = "",
+    val targetShortcutLabel: String = ""
+)
+
+private val CREATIVE_SPARKS = listOf(
+    CreativeSparkItem(
+        id = "countdown-trip",
+        label = "Trip countdown",
+        layoutHint = WidgetDesign.LAYOUT_EDITORIAL,
+        finishHint = WidgetDesign.FINISH_PAPER,
+        prompt = "Kyoto Flight countdown to a target date paired with a 4-item carry-on packing checklist on warm editorial paper."
+    ),
+    CreativeSparkItem(
+        id = "streak-hydration",
+        label = "Streak + ring",
+        layoutHint = WidgetDesign.LAYOUT_BENTO_MOSAIC,
+        finishHint = WidgetDesign.FINISH_LAYERED,
+        prompt = "Bento mosaic widget pairing an interactive 8-glass hydration ring counter with a tappable 7-day habit streak tracker."
+    ),
+    CreativeSparkItem(
+        id = "flashcard-vocab",
+        label = "Flashcard deck",
+        layoutHint = WidgetDesign.LAYOUT_POSTER,
+        finishHint = WidgetDesign.FINISH_OBSIDIAN,
+        prompt = "Flippable Japanese travel phrase flashcard deck with 4 useful phrases and a daily study tip note in bold contrast."
+    ),
+    CreativeSparkItem(
+        id = "world-clock",
+        label = "Dual timezone",
+        layoutHint = WidgetDesign.LAYOUT_SPLIT_HERO,
+        finishHint = WidgetDesign.FINISH_MATTE,
+        prompt = "Remote team desk widget showing Tokyo and San Francisco live clocks alongside a deep work status note."
+    ),
+    CreativeSparkItem(
+        id = "pomodoro-bar",
+        label = "Reading meter",
+        layoutHint = WidgetDesign.LAYOUT_SPLIT_HERO,
+        finishHint = WidgetDesign.FINISH_LAYERED,
+        prompt = "Segmented book reading meter tracking 180 of 320 pages in 20-page steps alongside a favorite literary quote."
+    ),
+    CreativeSparkItem(
+        id = "browser-playlist",
+        label = "Nothing playlist",
+        layoutHint = WidgetDesign.LAYOUT_SPLIT_HERO,
+        finishHint = WidgetDesign.FINISH_DOT_MATRIX,
+        url = "https://m.youtube.com/playlist?list=PL5gsV-G4Fh3TJ5KagqmpRfrocLKYMrpfu",
+        openMode = WidgetDesign.OPEN_BROWSER,
+        prompt = "Nothing Widgets inspired modular study tracker for this YouTube lecture playlist with a segmented lecture meter, poster summary, and default browser launch."
+    ),
+    CreativeSparkItem(
+        id = "in-app-shortcut",
+        label = "In-app screen",
+        layoutHint = WidgetDesign.LAYOUT_COMPACT_BAR,
+        finishHint = WidgetDesign.FINISH_OBSIDIAN,
+        url = "",
+        openMode = WidgetDesign.OPEN_APP,
+        targetPackage = "com.android.settings",
+        targetAppName = "Settings",
+        targetActivity = "com.android.settings.Settings\$WifiSettingsActivity",
+        targetShortcutLabel = "Wi-Fi & Internet",
+        prompt = "Quick Settings screen launcher card opening Android Wi-Fi & Internet with no link needed."
+    ),
+    CreativeSparkItem(
+        id = "live-weather",
+        label = "Live weather",
+        layoutHint = WidgetDesign.LAYOUT_SPLIT_HERO,
+        finishHint = WidgetDesign.FINISH_FROSTED,
+        prompt = "Frosted glass live weather dashboard for Kyoto with current temperature hero stat and hourly sparkline."
+    )
+)
+
+private val LAYOUT_MODE_OPTIONS = listOf(
+    WidgetDesign.LAYOUT_BENTO_MOSAIC to "Bento mosaic",
+    WidgetDesign.LAYOUT_SPLIT_HERO to "Split hero",
+    WidgetDesign.LAYOUT_EDITORIAL to "Editorial",
+    WidgetDesign.LAYOUT_POSTER to "Poster",
+    WidgetDesign.LAYOUT_COMPACT_BAR to "Compact bar"
+)
+
+private val SURFACE_FINISH_OPTIONS = listOf(
+    WidgetDesign.FINISH_LAYERED to "Layered",
+    WidgetDesign.FINISH_FROSTED to "Frosted",
+    WidgetDesign.FINISH_OBSIDIAN to "Obsidian",
+    WidgetDesign.FINISH_DOT_MATRIX to "Dot matrix",
+    WidgetDesign.FINISH_PAPER to "Paper",
+    WidgetDesign.FINISH_MATTE to "Matte"
+)
+
+private fun surfaceFinishLabel(finish: String): String =
+    SURFACE_FINISH_OPTIONS.firstOrNull { it.first == finish }?.second ?: "Layered"
+
+private fun layoutModeLabel(mode: String): String =
+    LAYOUT_MODE_OPTIONS.firstOrNull { it.first == mode }?.second ?: "Bento mosaic"
+
 @Composable
 private fun CreateScreen(
     padding: PaddingValues,
@@ -848,15 +994,17 @@ private fun CreateScreen(
     onOpenModeChange: (String) -> Unit,
     targetPackage: String,
     targetAppName: String,
-    onSelectTargetApp: (String, String, String?) -> Unit,
+    targetActivity: String,
+    targetShortcutLabel: String,
+    onSelectTargetApp: (String, String, String, String, String?) -> Unit,
     isFetchingLink: Boolean,
     onFetchLink: () -> Unit,
     prompt: String,
     onPromptChange: (String) -> Unit,
-    template: String,
-    onTemplateSelect: (String) -> Unit,
-    visualStyle: String,
-    onVisualStyleSelect: (String) -> Unit,
+    layoutHint: String,
+    onLayoutHintSelect: (String) -> Unit,
+    finishHint: String,
+    onFinishHintSelect: (String) -> Unit,
     sizePreset: String,
     onSizeChange: (String) -> Unit,
     colorMode: String,
@@ -868,7 +1016,7 @@ private fun CreateScreen(
     onGenerate: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    var promptGoal by remember { mutableStateOf<String?>(null) }
+    var selectedSparkId by remember { mutableStateOf<String?>(null) }
     var showMoreOptions by remember { mutableStateOf(false) }
     var showAppPicker by remember { mutableStateOf(false) }
     val selectedThumb = rememberUriBitmap(imageUri)
@@ -877,15 +1025,37 @@ private fun CreateScreen(
         InstalledAppPickerDialog(
             selectedPackage = targetPackage,
             onDismiss = { showAppPicker = false },
-            onSelect = { pkg, appName, exampleUri ->
-                onSelectTargetApp(pkg, appName, exampleUri)
+            onSelect = { pkg, appName, activity, shortcutLabel, exampleUri ->
+                onSelectTargetApp(pkg, appName, activity, shortcutLabel, exampleUri)
                 showAppPicker = false
             }
         )
     }
 
-    val templates = listOf("auto", "progress", "list", "metric", "clock", "calendar", "actions", "media", "image", "text")
-    val visualStyles = listOf("auto", WidgetDesign.STYLE_BENTO, WidgetDesign.STYLE_GLASS, WidgetDesign.STYLE_BOLD, WidgetDesign.STYLE_MINIMAL)
+    fun applySpark(spark: CreativeSparkItem) {
+        selectedSparkId = spark.id
+        onPromptChange(spark.prompt)
+        onLayoutHintSelect(spark.layoutHint)
+        onFinishHintSelect(spark.finishHint)
+        if (spark.targetPackage.isNotBlank() || spark.targetActivity.isNotBlank()) {
+            onSelectTargetApp(
+                spark.targetPackage,
+                spark.targetAppName,
+                spark.targetActivity,
+                spark.targetShortcutLabel,
+                spark.url.takeIf { it.isNotBlank() }
+            )
+            if (spark.url.isBlank()) onUrlChange("")
+            onOpenModeChange(spark.openMode)
+        } else if (spark.url.isNotBlank()) {
+            onSelectTargetApp("", "", "", "", null)
+            onUrlChange(spark.url)
+            onOpenModeChange(spark.openMode)
+        }
+    }
+
+    val layoutOptions = listOf("auto" to "Auto") + LAYOUT_MODE_OPTIONS
+    val finishOptions = listOf("auto" to "Auto") + SURFACE_FINISH_OPTIONS
     val sizes = listOf("2x1", "2x2", "4x2", "4x3")
     val colorModes = listOf(
         Triple(WidgetDesign.COLOR_DYNAMIC, "Dynamic", Icons.Rounded.Palette),
@@ -895,14 +1065,6 @@ private fun CreateScreen(
         WidgetDesign.OPEN_AUTO to "Auto",
         WidgetDesign.OPEN_BROWSER to "Default browser",
         WidgetDesign.OPEN_APP to "Installed app"
-    )
-    val goals = listOf(
-        Triple("Habit ring", "progress", "Interactive Bento habit ring tracking 8 glasses a day, starting at 5/8 with −/+ buttons"),
-        Triple("Checklist", "list", "Interactive Bento checklist with 4 concise daily tasks that can be ticked on the home screen"),
-        Triple("Browser link", "actions", "Styled quick-open card for this web link that always opens in my default browser"),
-        Triple("App shortcut", "media", "Custom styled widget launching directly into my selected installed phone app"),
-        Triple("Live weather", "metric", "Glass live weather widget with Open-Meteo temperature, condition, and trend sparkline"),
-        Triple("Calm clock", "clock", "Minimal Bento digital clock with a calm focus window chip")
     )
 
     val fieldColors = TextFieldDefaults.colors(
@@ -924,8 +1086,8 @@ private fun CreateScreen(
         append(sizePreset)
         append(" · ")
         append(if (colorMode == WidgetDesign.COLOR_DYNAMIC) "Dynamic" else "AI palette")
-        if (visualStyle != "auto") append(" · ${visualStyle.replaceFirstChar { it.uppercase() }}")
-        if (template != "auto") append(" · ${template.replaceFirstChar { it.uppercase() }}")
+        if (finishHint != "auto") append(" · ${surfaceFinishLabel(finishHint)}")
+        if (layoutHint != "auto") append(" · ${layoutModeLabel(layoutHint)}")
         if (imageUri.isNotBlank()) append(" · Image")
     }
 
@@ -1004,7 +1166,7 @@ private fun CreateScreen(
             }
         }
 
-        // Clean, uncluttered 3-step creation flow (no preview card, no Customize button)
+        // Clean, uncluttered 3-step creation flow
         item {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
                 Text(
@@ -1013,38 +1175,66 @@ private fun CreateScreen(
                     color = scheme.onSurface
                 )
                 Text(
-                    "Pick a starter or describe what you want. You can edit AI widgets later in Library.",
+                    "Pick a creative spark or describe anything you want. AI composes custom blocks & widget-specific entries.",
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant
                 )
             }
         }
 
-        // Step 1: Quick starter chips
+        // Step 1: Creative sparks + Surprise idea shuffle
         item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(goals) { (label, kindHint, basePrompt) ->
-                    val selected = promptGoal == label
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Creative sparks",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold
+                    )
                     Surface(
                         onClick = {
-                            promptGoal = label
-                            onTemplateSelect(kindHint)
-                            onPromptChange(basePrompt)
+                            val pool = CREATIVE_SPARKS.filter { it.id != selectedSparkId }.ifEmpty { CREATIVE_SPARKS }
+                            applySpark(pool.random())
                         },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (selected) scheme.primaryContainer else scheme.surfaceContainerLow,
-                        contentColor = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) scheme.primary.copy(alpha = 0.55f) else scheme.outlineVariant.copy(alpha = 0.45f)
-                        )
+                        shape = RoundedCornerShape(999.dp),
+                        color = scheme.primaryContainer,
+                        contentColor = scheme.onPrimaryContainer
                     ) {
-                        Text(
-                            label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Text("Surprise idea", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(CREATIVE_SPARKS, key = { it.id }) { spark ->
+                        val selected = selectedSparkId == spark.id
+                        Surface(
+                            onClick = { applySpark(spark) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) scheme.primaryContainer else scheme.surfaceContainerLow,
+                            contentColor = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) scheme.primary.copy(alpha = 0.55f) else scheme.outlineVariant.copy(alpha = 0.45f)
+                            )
+                        ) {
+                            Text(
+                                spark.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1061,11 +1251,11 @@ private fun CreateScreen(
                         value = prompt,
                         onValueChange = {
                             onPromptChange(it)
-                            if (it.isBlank()) promptGoal = null
+                            if (it.isBlank()) selectedSparkId = null
                         },
                         placeholder = {
                             Text(
-                                "e.g. YouTube playlist card in Glass style, Spotify liked songs, or daily tasks…",
+                                "e.g. Kyoto countdown + packing list, flippable Japanese flashcards, or YouTube playlist card…",
                                 fontSize = 14.sp
                             )
                         },
@@ -1124,7 +1314,11 @@ private fun CreateScreen(
                             }
                         }
 
-                        if (targetPackage.isNotBlank()) {
+                        if (targetPackage.isNotBlank() || targetActivity.isNotBlank() || targetShortcutLabel.isNotBlank()) {
+                            val appLabel = targetAppName.ifBlank { targetPackage }.ifBlank { "App shortcut" }
+                            val screenLabel = targetShortcutLabel.ifBlank {
+                                targetActivity.substringAfterLast('.').substringAfterLast('$')
+                            }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = scheme.primaryContainer.copy(alpha = 0.72f),
@@ -1136,17 +1330,21 @@ private fun CreateScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Apps, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        if (screenLabel.isNotBlank()) Icons.Rounded.Bolt else Icons.Rounded.Apps,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            "Target app: ${targetAppName.ifBlank { targetPackage }}",
+                                            if (screenLabel.isNotBlank()) "$appLabel · $screenLabel" else "Target app: $appLabel",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            targetPackage,
+                                            targetActivity.ifBlank { targetPackage },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = scheme.onPrimaryContainer.copy(alpha = 0.75f),
                                             maxLines = 1,
@@ -1154,7 +1352,7 @@ private fun CreateScreen(
                                         )
                                     }
                                     IconButton(
-                                        onClick = { onSelectTargetApp("", "", null) },
+                                        onClick = { onSelectTargetApp("", "", "", "", null) },
                                         modifier = Modifier.size(28.dp)
                                     ) {
                                         Icon(Icons.Rounded.Close, contentDescription = "Clear target app", modifier = Modifier.size(16.dp))
@@ -1163,7 +1361,7 @@ private fun CreateScreen(
                             }
                         }
 
-                        if (url.isNotBlank() || targetPackage.isNotBlank()) {
+                        if (url.isNotBlank() || targetPackage.isNotBlank() || targetActivity.isNotBlank()) {
                             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Text("Open link in", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
                                 Row(
@@ -1320,12 +1518,12 @@ private fun CreateScreen(
                             }
 
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Style & look", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                                Text("Layout", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(visualStyles) { styleKey ->
-                                        val selected = visualStyle == styleKey
+                                    items(layoutOptions) { (modeId, modeLabel) ->
+                                        val selected = layoutHint == modeId
                                         Surface(
-                                            onClick = { onVisualStyleSelect(styleKey) },
+                                            onClick = { onLayoutHintSelect(modeId) },
                                             shape = RoundedCornerShape(12.dp),
                                             color = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHigh,
                                             contentColor = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant
@@ -1336,7 +1534,31 @@ private fun CreateScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
                                                 if (selected) Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(13.dp))
-                                                Text(styleKey.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                                Text(modeLabel, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Surface finish", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(finishOptions) { (fId, fLabel) ->
+                                        val selected = finishHint == fId
+                                        Surface(
+                                            onClick = { onFinishHintSelect(fId) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                                            contentColor = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                if (selected) Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(13.dp))
+                                                Text(fLabel, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                                             }
                                         }
                                     }
@@ -1370,30 +1592,6 @@ private fun CreateScreen(
                                                 Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp))
                                                 Spacer(Modifier.width(6.dp))
                                                 Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Template", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(templates) { kind ->
-                                        val selected = template == kind
-                                        Surface(
-                                            onClick = { onTemplateSelect(kind) },
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHigh,
-                                            contentColor = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                if (selected) Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(13.dp))
-                                                Text(kind.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                                             }
                                         }
                                     }
@@ -1460,6 +1658,26 @@ private fun CreateScreen(
     }
 }
 
+private fun splitFlashcardText(raw: String): Pair<String, String> {
+    for (sep in listOf(" — ", " - ", " | ", ": ")) {
+        val idx = raw.indexOf(sep)
+        if (idx > 0) return raw.substring(0, idx).trim() to raw.substring(idx + sep.length).trim()
+    }
+    return raw to ""
+}
+
+private fun formatOffsetTime(offsetMinutes: Int): Pair<String, String> {
+    val now = Date()
+    val tz = if (offsetMinutes == 0) {
+        TimeZone.getDefault()
+    } else {
+        java.util.SimpleTimeZone(offsetMinutes * 60_000, "CUSTOM")
+    }
+    val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault()).apply { timeZone = tz }
+    val dateFmt = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).apply { timeZone = tz }
+    return timeFmt.format(now) to dateFmt.format(now)
+}
+
 @Composable
 private fun MiniWidgetCanvas(
     latest: WidgetDesign?,
@@ -1497,45 +1715,35 @@ private fun MiniWidgetCanvas(
     val colorSpring = spring<Color>(stiffness = Spring.StiffnessMediumLow)
     val bgColor by animateColorAsState(targetValue = targetBg, animationSpec = colorSpring, label = "widgetBg")
     val fgColor by animateColorAsState(targetValue = targetFg, animationSpec = colorSpring, label = "widgetFg")
-    val tileBg = fgColor.copy(alpha = 0.09f)
-    val mutedColor = fgColor.copy(alpha = 0.72f)
     val accentColor by animateColorAsState(targetValue = targetAccent, animationSpec = colorSpring, label = "widgetAccent")
     val onAccentColor by animateColorAsState(targetValue = targetOnAccent, animationSpec = colorSpring, label = "widgetOnAccent")
 
     val activeDesign = latest ?: WidgetDesign(
         title = draftPrompt.trim().take(36).ifBlank { "Your widget" },
-        subtitle = draftUrl.trim().take(40).ifBlank { "Interactive Bento widget" },
+        subtitle = draftUrl.trim().take(40).ifBlank { "Composable widget" },
         kind = previewKind,
-        eyebrow = previewKind.replaceFirstChar { it.uppercase() },
-        progressPercent = 63,
-        currentValue = 5,
-        targetValue = 8,
-        stepSize = 1,
-        metricValue = "18°C",
-        metricLabel = "5 of 8 glasses",
-        items = listOf("Review morning plan", "Deep work sprint", "Walk 20 min"),
-        checkedItems = listOf(true, false, false)
+        eyebrow = previewKind.replaceFirstChar { it.uppercase() }
     )
     val attachedBitmap = rememberWidgetBitmap(activeDesign)
+
+    val finish = activeDesign.surfaceFinish.ifBlank { WidgetDesign.finishForVisualStyle(activeDesign.visualStyle) }
+    val layoutMode = activeDesign.layoutMode.ifBlank { WidgetDesign.LAYOUT_BENTO_MOSAIC }
+    val tileBg = when (finish) {
+        WidgetDesign.FINISH_FROSTED -> Color.White.copy(alpha = 0.11f)
+        WidgetDesign.FINISH_OBSIDIAN -> accentColor.copy(alpha = 0.18f)
+        WidgetDesign.FINISH_DOT_MATRIX -> fgColor.copy(alpha = 0.08f)
+        WidgetDesign.FINISH_PAPER -> fgColor.copy(alpha = 0.06f)
+        else -> fgColor.copy(alpha = 0.09f)
+    }
+    val mutedColor = fgColor.copy(alpha = 0.72f)
+    val trackColor = fgColor.copy(alpha = 0.14f)
 
     val sizePreset = activeDesign.sizePreset
     val compact = sizePreset == "2x1"
     val square = sizePreset == "2x2"
     val tall = sizePreset == "4x3"
-    val showEyebrow = activeDesign.customPropBool("showEyebrow", true)
-    val showSubtitle = activeDesign.customPropBool("showSubtitle", true)
-    val tightDensity = activeDesign.customPropValue("density", "cozy").equals("compact", ignoreCase = true)
-    val renderDesign = if (showSubtitle) activeDesign else activeDesign.copy(subtitle = "")
+    val blocks = activeDesign.effectiveBlocks()
 
-    val progressPct = activeDesign.progressPercent
-    val animatedProgress by animateFloatAsState(
-        targetValue = (progressPct / 100f).coerceIn(0f, 1f),
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioLowBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "widgetProgress"
-    )
     val targetCornerDp = when (activeDesign.cornerStyle) {
         "rounded" -> 28.dp
         "compact" -> 16.dp
@@ -1543,425 +1751,628 @@ private fun MiniWidgetCanvas(
     }
     val cornerDp by animateDpAsState(
         targetValue = targetCornerDp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioLowBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
+        animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "widgetCorner"
     )
+
+    val surfaceBorder = when (finish) {
+        WidgetDesign.FINISH_FROSTED -> BorderStroke(1.5.dp, Color.White.copy(alpha = 0.28f))
+        WidgetDesign.FINISH_OBSIDIAN -> BorderStroke(1.4.dp, accentColor.copy(alpha = 0.45f))
+        WidgetDesign.FINISH_DOT_MATRIX -> BorderStroke(1.1.dp, fgColor.copy(alpha = 0.22f))
+        WidgetDesign.FINISH_PAPER -> BorderStroke(1.dp, fgColor.copy(alpha = 0.18f))
+        WidgetDesign.FINISH_MATTE -> BorderStroke(1.dp, fgColor.copy(alpha = 0.12f))
+        else -> BorderStroke(1.dp, accentColor.copy(alpha = 0.22f))
+    }
+
+    val surfaceBrush = when (finish) {
+        WidgetDesign.FINISH_FROSTED -> Brush.linearGradient(listOf(bgColor, bgColor.copy(alpha = 0.90f), accentColor.copy(alpha = 0.16f)))
+        WidgetDesign.FINISH_OBSIDIAN -> Brush.linearGradient(listOf(bgColor, accentColor.copy(alpha = 0.18f)))
+        else -> null
+    }
+
+    @Composable
+    fun RenderBlock(block: WidgetBlock, isSecondary: Boolean) {
+        when (block.type) {
+            WidgetBlock.COUNTDOWN -> {
+                val info = WidgetDesign.computeDaysUntil(block.targetDate)
+                val daysText = info?.let { if (it.first == 0L) "Today" else "${kotlin.math.abs(it.first)}d" } ?: "Soon"
+                val subBadge = info?.second ?: ""
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isSecondary || finish == WidgetDesign.FINISH_LAYERED) tileBg else Color.Transparent,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(if (isSecondary || finish == WidgetDesign.FINISH_LAYERED) 10.dp else 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Rounded.CalendarToday, contentDescription = null, tint = accentColor, modifier = Modifier.size(11.dp))
+                                Text(
+                                    block.targetDate.ifBlank { "Target date" },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = accentColor,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                            Text(
+                                block.eventTitle.ifBlank { activeDesign.title },
+                                style = if (square) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = fgColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (block.note.isNotBlank() && !compact) {
+                                Text(block.note, style = MaterialTheme.typography.labelSmall, color = mutedColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        Surface(shape = RoundedCornerShape(14.dp), color = accentColor.copy(alpha = 0.18f), contentColor = accentColor) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(daysText, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                if (subBadge.isNotBlank()) {
+                                    Text(subBadge, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            WidgetBlock.RING_GAUGE -> {
+                val cur = block.current.coerceAtLeast(0)
+                val tgt = block.target.coerceAtLeast(1)
+                val pct = ((cur * 100f) / tgt).toInt().coerceIn(0, 100)
+                val animProg by animateFloatAsState(
+                    targetValue = (pct / 100f).coerceIn(0f, 1f),
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
+                    label = "ringProg_${block.id}"
+                )
+                val ringLabel = if (tgt != 100) "$cur/$tgt" else "$pct%"
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (layoutMode == WidgetDesign.LAYOUT_BENTO_MOSAIC) tileBg else Color.Transparent,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (square || (layoutMode == WidgetDesign.LAYOUT_BENTO_MOSAIC && blocks.size > 1)) {
+                        Column(
+                            modifier = Modifier.padding(8.dp).fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(block.label.ifBlank { activeDesign.title }, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = fgColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Box(modifier = Modifier.size(62.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(
+                                    progress = { animProg },
+                                    modifier = Modifier.fillMaxSize(),
+                                    strokeWidth = 6.dp,
+                                    color = accentColor,
+                                    trackColor = trackColor,
+                                    strokeCap = StrokeCap.Round,
+                                    gapSize = 0.dp
+                                )
+                                Text(ringLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = fgColor)
+                            }
+                            if (!compact) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Surface(onClick = { onQuickUpdate(activeDesign.adjustBlockProgress(block.id, -1)) }, shape = RoundedCornerShape(999.dp), color = trackColor, contentColor = fgColor) {
+                                        Text("−", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
+                                    }
+                                    Surface(onClick = { onQuickUpdate(activeDesign.adjustBlockProgress(block.id, 1)) }, shape = RoundedCornerShape(999.dp), color = accentColor, contentColor = onAccentColor) {
+                                        Text("+${block.step.coerceAtLeast(1)}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.padding(4.dp).fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(modifier = Modifier.size(if (compact) 46.dp else if (tall) 78.dp else 66.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(
+                                    progress = { animProg },
+                                    modifier = Modifier.fillMaxSize(),
+                                    strokeWidth = if (compact) 5.dp else 7.dp,
+                                    color = accentColor,
+                                    trackColor = trackColor,
+                                    strokeCap = StrokeCap.Round,
+                                    gapSize = 0.dp
+                                )
+                                Text(ringLabel, style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = fgColor)
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(block.label.ifBlank { activeDesign.title }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, color = fgColor)
+                                if (!compact) {
+                                    Text(
+                                        if (block.unit.isNotBlank()) "$cur of $tgt ${block.unit}" else "$pct% complete",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = accentColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Surface(onClick = { onQuickUpdate(activeDesign.adjustBlockProgress(block.id, -1)) }, shape = RoundedCornerShape(999.dp), color = tileBg, contentColor = fgColor) {
+                                            Text("−", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp))
+                                        }
+                                        Surface(onClick = { onQuickUpdate(activeDesign.adjustBlockProgress(block.id, 1)) }, shape = RoundedCornerShape(999.dp), color = accentColor, contentColor = onAccentColor) {
+                                            Text("+${block.step.coerceAtLeast(1)}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            WidgetBlock.BAR_METER -> {
+                val cur = block.current.coerceAtLeast(0)
+                val tgt = block.target.coerceAtLeast(1)
+                val step = block.step.coerceAtLeast(1)
+                val barBmp = remember(cur, tgt, block.segments, trackColor, accentColor) {
+                    WidgetVisuals.renderBarMeter(cur, tgt, block.segments, trackColor.toArgb(), accentColor.toArgb(), 320, 24)
+                }
+                val isNarrowSplit = blocks.size >= 2 && (layoutMode == WidgetDesign.LAYOUT_SPLIT_HERO || layoutMode == WidgetDesign.LAYOUT_BENTO_MOSAIC)
+                Surface(shape = RoundedCornerShape(16.dp), color = tileBg, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (isNarrowSplit) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(block.label.ifBlank { activeDesign.title }, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = fgColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("$cur/$tgt ${block.unit}".trim(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = accentColor, maxLines = 1)
+                            }
+                        } else {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(block.label.ifBlank { activeDesign.title }, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = fgColor, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text("$cur/$tgt ${block.unit}".trim(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = accentColor)
+                            }
+                        }
+                        Image(bitmap = barBmp.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxWidth().height(10.dp))
+                        if (!compact) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Surface(onClick = { onQuickUpdate(activeDesign.adjustBlockProgress(block.id, -1)) }, shape = RoundedCornerShape(999.dp), color = trackColor, contentColor = fgColor) {
+                                        Text("−", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
+                                    }
+                                    Surface(onClick = { onQuickUpdate(activeDesign.adjustBlockProgress(block.id, 1)) }, shape = RoundedCornerShape(999.dp), color = accentColor, contentColor = onAccentColor) {
+                                        Text("+$step", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            WidgetBlock.STREAK_DOTS -> {
+                val days = block.days.take(7)
+                val doneCount = days.count { it.done }
+                Surface(shape = RoundedCornerShape(16.dp), color = tileBg, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(block.label.ifBlank { "Streak" }, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = fgColor, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text("$doneCount/${days.size}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = accentColor)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            days.forEachIndexed { dIdx, d ->
+                                Surface(
+                                    onClick = { onQuickUpdate(activeDesign.toggleStreakDot(block.id, dIdx)) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (d.done) accentColor else trackColor,
+                                    contentColor = if (d.done) onAccentColor else mutedColor,
+                                    modifier = Modifier.weight(1f).height(26.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(d.label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            WidgetBlock.CHECKLIST -> {
+                val rows = block.items
+                val maxRows = when {
+                    compact -> 1
+                    square -> 3
+                    tall -> 4
+                    else -> 3
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                    if (block.label.isNotBlank()) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(block.label, style = MaterialTheme.typography.labelSmall, color = mutedColor, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text("${rows.count { it.done }}/${rows.size}", style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    rows.take(maxRows).forEachIndexed { idx, row ->
+                        Surface(
+                            onClick = { onQuickUpdate(activeDesign.toggleBlockChecklistItem(block.id, idx)) },
+                            shape = RoundedCornerShape(11.dp),
+                            color = tileBg,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = if (square) 8.dp else 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(15.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(if (row.done) accentColor else mutedColor.copy(alpha = 0.25f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (row.done) Icon(Icons.Rounded.Check, contentDescription = null, tint = onAccentColor, modifier = Modifier.size(11.dp))
+                                }
+                                Text(
+                                    row.text,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        textDecoration = if (row.done) TextDecoration.LineThrough else TextDecoration.None
+                                    ),
+                                    color = if (row.done) mutedColor else fgColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            WidgetBlock.FLASHCARD -> {
+                val entries = block.entries.ifEmpty { listOf(activeDesign.title) }
+                val idx = block.activeIndex.coerceIn(0, entries.lastIndex)
+                val (front, back) = splitFlashcardText(entries[idx])
+                Surface(shape = RoundedCornerShape(16.dp), color = tileBg, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(block.label.ifBlank { activeDesign.title }, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = accentColor, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Surface(shape = RoundedCornerShape(999.dp), color = trackColor, contentColor = fgColor) {
+                                Text("${idx + 1}/${entries.size}", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
+                            }
+                        }
+                        Text(front, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = fgColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (back.isNotBlank()) {
+                            Text(back, style = MaterialTheme.typography.bodySmall, color = mutedColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (entries.size > 1 && !compact) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                Surface(onClick = { onQuickUpdate(activeDesign.cycleFlashcard(block.id, 1)) }, shape = RoundedCornerShape(999.dp), color = accentColor, contentColor = onAccentColor) {
+                                    Text("${block.ctaLabel.ifBlank { "Next" }} ›", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            WidgetBlock.LIVE_CLOCK -> {
+                val (timeTxt, dateTxt) = remember(block.offsetMinutes) { formatOffsetTime(block.offsetMinutes) }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (layoutMode == WidgetDesign.LAYOUT_BENTO_MOSAIC || blocks.size > 1) tileBg else Color.Transparent,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(if (blocks.size > 1 || layoutMode == WidgetDesign.LAYOUT_BENTO_MOSAIC) 10.dp else 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Rounded.Schedule, contentDescription = null, tint = mutedColor, modifier = Modifier.size(12.dp))
+                                Text(block.cityLabel.ifBlank { "Local" }, style = MaterialTheme.typography.labelSmall, color = mutedColor, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+                            if (block.badgeText.isNotBlank() && !compact) {
+                                Surface(shape = RoundedCornerShape(999.dp), color = trackColor, contentColor = accentColor) {
+                                    Text(block.badgeText, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
+                                }
+                            }
+                        }
+                        Text(
+                            timeTxt,
+                            style = (if (compact) MaterialTheme.typography.headlineSmall else if (blocks.size > 1) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displaySmall).copy(fontWeight = FontWeight.Bold),
+                            color = accentColor
+                        )
+                        Text(dateTxt, style = MaterialTheme.typography.labelSmall, color = mutedColor)
+                    }
+                }
+            }
+
+            WidgetBlock.HERO_STAT -> {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(block.label.ifBlank { activeDesign.title }, style = MaterialTheme.typography.labelSmall, color = mutedColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        block.value.ifBlank { activeDesign.metricValue.ifBlank { "—" } },
+                        style = (if (compact) MaterialTheme.typography.headlineSmall else if (tall) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineLarge).copy(fontWeight = FontWeight.Bold),
+                        color = accentColor,
+                        maxLines = 1
+                    )
+                    val cap = block.caption.ifBlank { activeDesign.metricLabel }
+                    if (cap.isNotBlank() && !compact) {
+                        Text(cap, style = MaterialTheme.typography.bodySmall, color = mutedColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+
+            WidgetBlock.SPARKLINE -> {
+                val pts = block.points.ifEmpty { activeDesign.sparkline }
+                if (pts.size >= 2) {
+                    val sparkBmp = remember(pts, accentColor) {
+                        WidgetVisuals.renderSparkline(pts, accentColor.toArgb(), 320, 76)
+                    }
+                    Surface(shape = RoundedCornerShape(16.dp), color = tileBg, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Image(bitmap = sparkBmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxWidth().height(if (tall) 52.dp else 38.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(block.label.ifBlank { "Trend" }, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = mutedColor)
+                                Text(activeDesign.lastUpdated.ifBlank { "${pts.size} pts" }, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = mutedColor)
+                            }
+                        }
+                    }
+                }
+            }
+
+            WidgetBlock.ACTION_TILES -> {
+                val chips = block.tiles.ifEmpty { activeDesign.actions }.take(if (square || compact) 2 else 4)
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                    if (block.label.isNotBlank()) {
+                        Text(block.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = fgColor)
+                    }
+                    val rows = if (square || chips.size == 1) chips.map { listOf(it) } else chips.chunked(2)
+                    rows.forEachIndexed { rIdx, pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            pair.forEachIndexed { cIdx, tile ->
+                                val highlighted = rIdx == 0 && cIdx == 0 && finish == WidgetDesign.FINISH_OBSIDIAN
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (highlighted) accentColor else tileBg,
+                                    contentColor = if (highlighted) onAccentColor else fgColor,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("${tile.label} ↗", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            WidgetBlock.MEDIA_CARD -> {
+                val isNarrowSplit = blocks.size >= 2 && (layoutMode == WidgetDesign.LAYOUT_SPLIT_HERO || layoutMode == WidgetDesign.LAYOUT_BENTO_MOSAIC)
+                val badge = block.badge.ifBlank { activeDesign.buttonLabel }
+                val sub = block.subtitle.ifBlank { activeDesign.subtitle }
+                if (isNarrowSplit && !compact && !square) {
+                    Surface(shape = RoundedCornerShape(16.dp), color = tileBg, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                if (attachedBitmap != null) {
+                                    Image(
+                                        bitmap = attachedBitmap.asImageBitmap(),
+                                        contentDescription = activeDesign.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp))
+                                    )
+                                }
+                                if (badge.isNotBlank()) {
+                                    Surface(shape = RoundedCornerShape(999.dp), color = accentColor, contentColor = onAccentColor) {
+                                        Text(badge.uppercase(), style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                                    }
+                                }
+                            }
+                            Text(block.label.ifBlank { activeDesign.title }, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = fgColor)
+                            if (sub.isNotBlank()) {
+                                Text(sub, style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp), color = mutedColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                } else {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (attachedBitmap != null) {
+                            Image(
+                                bitmap = attachedBitmap.asImageBitmap(),
+                                contentDescription = activeDesign.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(if (compact) 40.dp else if (tall) 68.dp else 52.dp).clip(RoundedCornerShape(12.dp))
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(block.label.ifBlank { activeDesign.title }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = fgColor)
+                            if (sub.isNotBlank() && !compact) {
+                                Text(sub, style = MaterialTheme.typography.bodySmall, color = mutedColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (!square && badge.isNotBlank()) {
+                            Surface(shape = RoundedCornerShape(999.dp), color = accentColor, contentColor = onAccentColor) {
+                                Text(badge, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (blocks.size > 1 || layoutMode == WidgetDesign.LAYOUT_BENTO_MOSAIC) tileBg else Color.Transparent,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(if (blocks.size > 1 || layoutMode == WidgetDesign.LAYOUT_BENTO_MOSAIC) 10.dp else 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(block.text.ifBlank { activeDesign.subtitle.ifBlank { activeDesign.title } }, style = MaterialTheme.typography.bodyMedium, color = fgColor, maxLines = if (tall) 3 else 2, overflow = TextOverflow.Ellipsis)
+                        if (block.author.isNotBlank() && !compact) {
+                            Text("— ${block.author}", style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Surface(
             shape = RoundedCornerShape(cornerDp),
             color = bgColor,
             contentColor = fgColor,
-            border = BorderStroke(
-                width = if (activeDesign.visualStyle == WidgetDesign.STYLE_GLASS) 1.5.dp else 1.dp,
-                color = if (activeDesign.visualStyle == WidgetDesign.STYLE_GLASS) {
-                    accentColor.copy(alpha = 0.35f)
-                } else {
-                    fgColor.copy(alpha = 0.1f)
-                }
-            ),
+            border = surfaceBorder,
             modifier = (if (square) Modifier.width(196.dp) else Modifier.fillMaxWidth())
                 .animateContentSize(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)
                 )
         ) {
-            Column(
-                modifier = Modifier.padding(
-                    when {
-                        compact || tightDensity -> 10.dp
-                        square -> 12.dp
-                        else -> 14.dp
-                    }
-                ),
-                verticalArrangement = Arrangement.spacedBy(if (compact || tightDensity) 4.dp else 8.dp)
+            Box(
+                modifier = Modifier
+                    .then(if (surfaceBrush != null) Modifier.background(surfaceBrush) else Modifier)
+                    .then(
+                        if (finish == WidgetDesign.FINISH_DOT_MATRIX) {
+                            Modifier.drawBehind {
+                                val stepPx = 11.dp.toPx()
+                                val radiusPx = 1.1.dp.toPx()
+                                val dotColor = fgColor.copy(alpha = 0.12f)
+                                var y = stepPx * 0.6f
+                                while (y < size.height) {
+                                    var x = stepPx * 0.6f
+                                    while (x < size.width) {
+                                        drawCircle(color = dotColor, radius = radiusPx, center = Offset(x, y))
+                                        x += stepPx
+                                    }
+                                    y += stepPx
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
             ) {
-                val targetChip = activeDesign.describeTarget()
-                if (!compact && activeDesign.kind != "image" && (showEyebrow || targetChip.isNotBlank() || (previewKind == "list" && activeDesign.items.isNotEmpty()) || (activeDesign.liveSource != WidgetDesign.LIVE_NONE && latest != null))) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                Column(
+                    modifier = Modifier.padding(if (compact) 10.dp else if (square) 12.dp else 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)
+                ) {
+                    val targetChip = activeDesign.describeTarget()
+                    if (!compact && (activeDesign.eyebrow.isNotBlank() || targetChip.isNotBlank() || (activeDesign.liveSource != WidgetDesign.LIVE_NONE && latest != null))) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.weight(1f, fill = false)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (attachedBitmap != null && activeDesign.kind != "media" && !square) {
-                                Image(
-                                    bitmap = attachedBitmap.asImageBitmap(),
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(20.dp).clip(RoundedCornerShape(6.dp))
-                                )
-                            }
-                            if (showEyebrow) {
-                                Surface(shape = RoundedCornerShape(999.dp), color = tileBg, contentColor = accentColor) {
-                                    Text(
-                                        activeDesign.eyebrow.ifBlank { activeDesign.visualStyle.replaceFirstChar { it.uppercase() } },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                                    )
-                                }
-                            }
-                        }
-                        if (previewKind == "list" && activeDesign.items.isNotEmpty()) {
-                            Text(
-                                "${activeDesign.completedCount()}/${activeDesign.items.size}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = mutedColor,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        } else if (activeDesign.liveSource != WidgetDesign.LIVE_NONE && latest != null) {
-                            Surface(
-                                onClick = { onRefreshLive(latest) },
-                                shape = RoundedCornerShape(999.dp),
-                                color = tileBg,
-                                contentColor = accentColor
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f, fill = false)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(12.dp))
-                                    if (!square) {
-                                        Text(
-                                            activeDesign.lastUpdated.ifBlank { "Sync" },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                }
-                            }
-                        } else if (targetChip.isNotBlank() && !square) {
-                            Text(
-                                targetChip,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = mutedColor,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                AnimatedContent(
-                    targetState = Triple(activeDesign.id, previewKind, sizePreset),
-                    label = "widgetSwitch",
-                    transitionSpec = {
-                        val enter = fadeIn(animationSpec = tween(220)) + scaleIn(
-                            initialScale = 0.95f,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioLowBouncy,
-                                stiffness = Spring.StiffnessMediumLow
-                            )
-                        )
-                        val exit = fadeOut(animationSpec = tween(140))
-                        (enter togetherWith exit).using(SizeTransform(clip = false))
-                    }
-                ) { (_, activeKind, _) ->
-                    when (activeKind) {
-                        "progress" -> {
-                            val ringLabel = if (activeDesign.targetValue != 100 && activeDesign.targetValue > 0) {
-                                "${activeDesign.currentValue}/${activeDesign.targetValue}"
-                            } else {
-                                "$progressPct%"
-                            }
-                            if (square) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Box(modifier = Modifier.size(68.dp), contentAlignment = Alignment.Center) {
-                                        CircularProgressIndicator(
-                                            progress = { animatedProgress },
-                                            modifier = Modifier.fillMaxSize(),
-                                            strokeWidth = 7.dp,
-                                            color = accentColor,
-                                            trackColor = tileBg,
-                                            strokeCap = StrokeCap.Round,
-                                            gapSize = 0.dp
-                                        )
-                                        Text(ringLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = fgColor)
-                                    }
-                                    Text(activeDesign.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Surface(onClick = { onQuickUpdate(activeDesign.adjustProgress(-1)) }, shape = RoundedCornerShape(999.dp), color = tileBg, contentColor = fgColor) {
-                                            Text("−", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-                                        }
-                                        Surface(onClick = { onQuickUpdate(activeDesign.adjustProgress(1)) }, shape = RoundedCornerShape(999.dp), color = accentColor, contentColor = onAccentColor) {
-                                            Text("+${activeDesign.stepSize.coerceAtLeast(1)}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-                                        }
-                                    }
-                                }
-                            } else {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Box(modifier = Modifier.size(if (compact) 48.dp else if (tall) 88.dp else 72.dp), contentAlignment = Alignment.Center) {
-                                        CircularProgressIndicator(
-                                            progress = { animatedProgress },
-                                            modifier = Modifier.fillMaxSize(),
-                                            strokeWidth = if (compact) 5.dp else if (tall) 8.dp else 7.dp,
-                                            color = accentColor,
-                                            trackColor = tileBg,
-                                            strokeCap = StrokeCap.Round,
-                                            gapSize = 0.dp
-                                        )
-                                        Text(ringLabel, style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = fgColor)
-                                    }
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(activeDesign.title, style = if (tall) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium, maxLines = if (tall) 2 else 1, overflow = TextOverflow.Ellipsis)
-                                        if (!compact) {
-                                            Text(renderDesign.metricLabel.ifBlank { renderDesign.subtitle }, style = MaterialTheme.typography.bodySmall, color = accentColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            if (tall && renderDesign.subtitle.isNotBlank()) {
-                                                Text(renderDesign.subtitle, style = MaterialTheme.typography.labelSmall, color = mutedColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                            }
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Surface(onClick = { onQuickUpdate(activeDesign.adjustProgress(-1)) }, shape = RoundedCornerShape(999.dp), color = tileBg, contentColor = fgColor) {
-                                                    Text("−", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
-                                                }
-                                                Surface(onClick = { onQuickUpdate(activeDesign.adjustProgress(1)) }, shape = RoundedCornerShape(999.dp), color = accentColor, contentColor = onAccentColor) {
-                                                    Text("+${activeDesign.stepSize.coerceAtLeast(1)}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp))
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        "list" -> {
-                            val checked = activeDesign.normalizedChecked()
-                            val maxRows = when {
-                                compact -> 1
-                                square -> 3
-                                tall -> 5
-                                else -> 3
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text(activeDesign.title, style = if (square) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                activeDesign.items.take(maxRows).forEachIndexed { idx, rowLabel ->
-                                    val isDone = checked.getOrElse(idx) { false }
-                                    Surface(
-                                        onClick = { onQuickUpdate(activeDesign.toggleChecklistItem(idx)) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = tileBg,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = if (square) 8.dp else 10.dp, vertical = if (tall) 8.dp else 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(16.dp)
-                                                    .clip(RoundedCornerShape(5.dp))
-                                                    .background(if (isDone) accentColor else mutedColor.copy(alpha = 0.25f)),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                if (isDone) Icon(Icons.Rounded.Check, contentDescription = null, tint = onAccentColor, modifier = Modifier.size(12.dp))
-                                            }
+                                if (activeDesign.eyebrow.isNotBlank()) {
+                                    if (finish == WidgetDesign.FINISH_DOT_MATRIX) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(accentColor))
                                             Text(
-                                                rowLabel,
-                                                style = MaterialTheme.typography.bodySmall.copy(
-                                                    textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
-                                                ),
-                                                color = if (isDone) mutedColor else fgColor,
+                                                activeDesign.eyebrow.uppercase(),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, letterSpacing = 1.sp),
+                                                color = fgColor,
+                                                fontWeight = FontWeight.Bold,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
+                                    } else {
+                                        Surface(shape = RoundedCornerShape(999.dp), color = accentColor.copy(alpha = 0.18f), contentColor = accentColor) {
+                                            Text(
+                                                activeDesign.eyebrow,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                            )
+                                        }
                                     }
-                                }
-                            }
-                        }
-
-                        "metric" -> {
-                            if (square) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(activeDesign.title, style = MaterialTheme.typography.labelSmall, color = mutedColor, maxLines = 1)
-                                    Text(activeDesign.metricValue.ifBlank { "—" }, style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold), color = accentColor, maxLines = 1)
-                                    Text(activeDesign.metricLabel.ifBlank { activeDesign.lastUpdated }, style = MaterialTheme.typography.labelSmall, color = fgColor, maxLines = 1)
-                                }
-                            } else {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(activeDesign.title, style = MaterialTheme.typography.labelMedium, color = mutedColor, maxLines = 1)
+                                } else if (targetChip.isNotBlank()) {
+                                    Surface(shape = RoundedCornerShape(999.dp), color = tileBg, contentColor = accentColor) {
                                         Text(
-                                            activeDesign.metricValue.ifBlank { "—" },
-                                            style = (if (compact) MaterialTheme.typography.headlineSmall else if (tall) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineLarge).copy(fontWeight = FontWeight.Bold),
-                                            color = accentColor
+                                            targetChip,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                                         )
-                                        if (!compact) {
-                                            Text(renderDesign.metricLabel.ifBlank { renderDesign.subtitle }, style = MaterialTheme.typography.bodySmall, color = fgColor, maxLines = if (tall) 2 else 1, overflow = TextOverflow.Ellipsis)
-                                        }
                                     }
-                                    if (!compact && activeDesign.liveSource != WidgetDesign.LIVE_NONE && latest != null) {
-                                        Surface(onClick = { onRefreshLive(latest) }, shape = RoundedCornerShape(999.dp), color = accentColor, contentColor = onAccentColor) {
-                                            Text("Refresh", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp))
+                                }
+                            }
+                            if (activeDesign.liveSource != WidgetDesign.LIVE_NONE && latest != null) {
+                                Surface(
+                                    onClick = { onRefreshLive(latest) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = tileBg,
+                                    contentColor = accentColor
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(12.dp))
+                                        if (!square) {
+                                            Text(activeDesign.lastUpdated.ifBlank { "Sync" }, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 }
+                            } else if (activeDesign.eyebrow.isNotBlank() && targetChip.isNotBlank() && !square) {
+                                Text(
+                                    targetChip,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = mutedColor,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
+                    }
 
-                        "clock" -> {
-                            val nowTime = remember { SimpleDateFormat("h:mm", Locale.getDefault()).format(Date()) }
-                            val nowDate = remember { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date()) }
-                            if (square) {
-                                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(nowTime, style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold), color = fgColor)
-                                    Text(nowDate, style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.SemiBold)
-                                }
-                            } else {
-                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Column {
-                                        Text(nowTime, style = (if (compact) MaterialTheme.typography.headlineMedium else if (tall) MaterialTheme.typography.displayMedium else MaterialTheme.typography.displaySmall).copy(fontWeight = FontWeight.Bold), color = fgColor)
-                                        Text(nowDate, style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.SemiBold)
-                                    }
-                                    if (!compact && showSubtitle) {
-                                        Surface(shape = RoundedCornerShape(14.dp), color = tileBg, contentColor = accentColor) {
-                                            Text(activeDesign.subtitle.ifBlank { "Focus" }, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
-                                        }
-                                    }
-                                }
-                            }
+                    AnimatedContent(
+                        targetState = Triple(activeDesign.id, layoutMode, sizePreset),
+                        label = "widgetSwitch",
+                        transitionSpec = {
+                            val enter = fadeIn(animationSpec = tween(220)) + scaleIn(
+                                initialScale = 0.95f,
+                                animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)
+                            )
+                            val exit = fadeOut(animationSpec = tween(140))
+                            (enter togetherWith exit).using(SizeTransform(clip = false))
                         }
-
-                        "calendar" -> {
-                            val dayNum = remember { SimpleDateFormat("d", Locale.getDefault()).format(Date()) }
-                            val dayName = remember { SimpleDateFormat("EEE", Locale.getDefault()).format(Date()).uppercase(Locale.getDefault()) }
-                            if (square) {
-                                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Surface(shape = RoundedCornerShape(16.dp), color = accentColor, contentColor = onAccentColor) {
-                                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text(dayName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                                            Text(dayNum, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold))
-                                        }
-                                    }
-                                    Text(activeDesign.items.firstOrNull() ?: activeDesign.title, style = MaterialTheme.typography.labelSmall, color = fgColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            } else {
-                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Surface(shape = RoundedCornerShape(16.dp), color = accentColor, contentColor = onAccentColor) {
-                                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text(dayName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                                            Text(dayNum, style = MaterialTheme.typography.headlineSmall.copy(fontSize = if (tall) 26.sp else 22.sp, fontWeight = FontWeight.Bold))
-                                        }
-                                    }
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        val rows = activeDesign.items.ifEmpty { listOf(activeDesign.title) }.take(if (compact) 1 else if (tall) 4 else 2)
-                                        rows.forEach { ev ->
-                                            Surface(shape = RoundedCornerShape(10.dp), color = tileBg, modifier = Modifier.fillMaxWidth()) {
-                                                Text(ev, style = MaterialTheme.typography.bodySmall, color = fgColor, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 9.dp, vertical = if (tall) 6.dp else 4.dp))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        "actions" -> {
-                            val chips = if (activeDesign.actions.isNotEmpty()) {
-                                activeDesign.actions.take(if (square || compact) 2 else 4).map { it.label }
-                            } else {
-                                if (square || compact) listOf("Docs", "Calendar") else listOf("Docs", "Calendar", "Mail", "Drive")
-                            }
+                    ) { (_, _, _) ->
+                        if (compact || layoutMode == WidgetDesign.LAYOUT_COMPACT_BAR || square) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(activeDesign.title, style = if (square) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                val rows = if (square) chips.map { listOf(it) } else chips.chunked(2)
-                                rows.forEachIndexed { rIdx, pair ->
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                        pair.forEachIndexed { cIdx, label ->
-                                            Surface(
-                                                shape = RoundedCornerShape(14.dp),
-                                                color = if (rIdx == 0 && cIdx == 0) accentColor else tileBg,
-                                                contentColor = if (rIdx == 0 && cIdx == 0) onAccentColor else fgColor,
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Text(
-                                                    "$label ↗",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = if (tall) 12.dp else 8.dp)
-                                                )
-                                            }
-                                        }
+                                blocks.firstOrNull()?.let { RenderBlock(it, false) }
+                            }
+                        } else if (blocks.size >= 2 && (layoutMode == WidgetDesign.LAYOUT_SPLIT_HERO || layoutMode == WidgetDesign.LAYOUT_BENTO_MOSAIC)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    RenderBlock(blocks[0], false)
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    blocks.drop(1).take(if (tall) 2 else 1).forEach { blk ->
+                                        RenderBlock(blk, true)
                                     }
                                 }
                             }
-                        }
-
-                        "image" -> {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (attachedBitmap != null && !compact) {
-                                    Image(
-                                        bitmap = attachedBitmap.asImageBitmap(),
-                                        contentDescription = activeDesign.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxWidth().height(if (tall) 118.dp else 72.dp).clip(RoundedCornerShape(14.dp))
-                                    )
-                                }
-                                Text(activeDesign.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (activeDesign.subtitle.isNotBlank()) {
-                                    Text(activeDesign.subtitle, style = MaterialTheme.typography.bodySmall, color = mutedColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-
-                        "media" -> {
-                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                if (attachedBitmap != null) {
-                                    Image(
-                                        bitmap = attachedBitmap.asImageBitmap(),
-                                        contentDescription = activeDesign.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(if (compact) 42.dp else if (tall) 78.dp else 56.dp).clip(RoundedCornerShape(12.dp))
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(activeDesign.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(activeDesign.subtitle, style = MaterialTheme.typography.bodySmall, color = mutedColor, maxLines = if (tall) 3 else 2, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-
-                        else -> {
-                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(activeDesign.title, style = if (tall) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium, maxLines = if (tall) 3 else 2, overflow = TextOverflow.Ellipsis)
-                                    Text(activeDesign.subtitle, style = MaterialTheme.typography.bodySmall, color = mutedColor, maxLines = if (compact) 1 else if (tall) 3 else 2, overflow = TextOverflow.Ellipsis)
-                                }
-                                if (!compact) {
-                                    Surface(shape = RoundedCornerShape(999.dp), color = accentColor, contentColor = onAccentColor) {
-                                        Text(activeDesign.buttonLabel, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp))
-                                    }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                blocks.take(if (tall) 3 else 2).forEachIndexed { idx, blk ->
+                                    RenderBlock(blk, idx > 0)
                                 }
                             }
                         }
@@ -1985,6 +2396,7 @@ private fun LibraryScreen(
     onDuplicate: (WidgetDesign) -> Unit,
     onNewWidget: () -> Unit,
     onDelete: (WidgetDesign) -> Unit,
+    onClearAll: () -> Unit,
     onRestoreExamples: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -2115,15 +2527,23 @@ private fun LibraryScreen(
                     }
                     Text("No saved widgets yet", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Create a widget or reload the 4 starter examples.",
+                        "Generate a new AI widget or load the 5 AI test widgets.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant
                     )
-                    FilledTonalButton(
-                        onClick = onRestoreExamples,
-                        shape = RoundedCornerShape(999.dp)
-                    ) {
-                        Text("Load 4 examples", fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onNewWidget,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text("Generate", fontWeight = FontWeight.SemiBold)
+                        }
+                        FilledTonalButton(
+                            onClick = onRestoreExamples,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text("Load 5 AI widgets", fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -2150,15 +2570,27 @@ private fun LibraryScreen(
                     color = scheme.onSurfaceVariant,
                     fontWeight = FontWeight.SemiBold
                 )
-                FilledTonalButton(
-                    onClick = onNewWidget,
-                    shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    modifier = Modifier.height(34.dp)
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("New", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onClearAll,
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Clear", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    }
+                    FilledTonalButton(
+                        onClick = onNewWidget,
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("New", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -2236,7 +2668,7 @@ private fun LibraryScreen(
                                 }
                             }
                             Text(
-                                "${design.kind} · ${design.sizePreset} · ${design.visualStyle}",
+                                "${design.sizePreset} · ${surfaceFinishLabel(design.surfaceFinish)} · ${design.effectiveBlocks().size} ${if (design.effectiveBlocks().size == 1) "block" else "blocks"}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = scheme.onSurfaceVariant
                             )
@@ -2323,22 +2755,31 @@ private fun CustomizeWidgetCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     var showAppPicker by remember { mutableStateOf(false) }
+    var showAppearance by remember(design.id) { mutableStateOf(false) }
 
     if (showAppPicker) {
         InstalledAppPickerDialog(
             selectedPackage = design.targetPackage,
             onDismiss = { showAppPicker = false },
-            onSelect = { pkg, appName, exampleUri ->
-                val nextUrl = if (!exampleUri.isNullOrBlank() && design.url.isBlank()) exampleUri else design.url
+            onSelect = { pkg, appName, activity, shortcutLabel, exampleUri ->
+                val nextUrl = if (!exampleUri.isNullOrBlank() && (design.url.isBlank() || exampleUri.startsWith("intent:", ignoreCase = true))) {
+                    exampleUri
+                } else if (pkg.isBlank() && activity.isBlank() && design.url.startsWith("intent:", ignoreCase = true)) {
+                    ""
+                } else {
+                    design.url
+                }
                 val nextMode = when {
-                    pkg.isNotBlank() && design.openMode == WidgetDesign.OPEN_AUTO -> WidgetDesign.OPEN_APP
-                    pkg.isBlank() && design.openMode == WidgetDesign.OPEN_APP && WidgetDesign.isWebUrl(WidgetDesign.normalizeTargetUri(nextUrl)) -> WidgetDesign.OPEN_AUTO
+                    (pkg.isNotBlank() || activity.isNotBlank()) && design.openMode == WidgetDesign.OPEN_AUTO -> WidgetDesign.OPEN_APP
+                    pkg.isBlank() && activity.isBlank() && design.openMode == WidgetDesign.OPEN_APP && WidgetDesign.isWebUrl(WidgetDesign.normalizeTargetUri(nextUrl)) -> WidgetDesign.OPEN_AUTO
                     else -> design.openMode
                 }
                 onChange(
                     design.copy(
                         targetPackage = pkg,
                         targetAppName = appName,
+                        targetActivity = activity,
+                        targetShortcutLabel = shortcutLabel,
                         url = nextUrl,
                         openMode = nextMode
                     )
@@ -2364,6 +2805,7 @@ private fun CustomizeWidgetCard(
         Triple("Ink", "#16181D", "#C8CEDC") to "#EEF1F6"
     )
     val corners = listOf("system" to "System", "rounded" to "Soft", "compact" to "Tight")
+    val targetLabel = design.describeTarget()
 
     StudioCard {
         Column(
@@ -2382,7 +2824,12 @@ private fun CustomizeWidgetCard(
                     Icon(Icons.Rounded.Tune, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(18.dp))
                     Text("Customize widget", style = MaterialTheme.typography.titleMedium)
                 }
-                Text(design.sizePreset, style = MaterialTheme.typography.labelSmall, color = scheme.primary, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "${design.sizePreset} · ${surfaceFinishLabel(design.surfaceFinish)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.primary,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
 
             val customProps = design.effectiveCustomProps()
@@ -2396,12 +2843,23 @@ private fun CustomizeWidgetCard(
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        if (design.customProps.isNotEmpty()) "Widget properties (AI)" else "Widget properties",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = scheme.primary,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Widget entries",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "Unique to this widget",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant
+                        )
+                    }
                     customProps.forEach { prop ->
                         when (prop.type) {
                             CustomProperty.TYPE_TOGGLE -> {
@@ -2474,6 +2932,14 @@ private fun CustomizeWidgetCard(
                             }
                             CustomProperty.TYPE_NUMBER -> {
                                 val num = prop.value.toDoubleOrNull()?.toInt() ?: 0
+                                val isOffset = prop.propKey == "offsetMinutes"
+                                val stepDelta = if (isOffset) 30 else 1
+                                val minAllowed = when {
+                                    isOffset -> -720
+                                    prop.propKey == "target" || prop.propKey == "step" -> 1
+                                    else -> 0
+                                }
+                                val maxAllowed = if (isOffset) 840 else 100000
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -2482,7 +2948,9 @@ private fun CustomizeWidgetCard(
                                     Text(prop.label, style = MaterialTheme.typography.bodySmall, color = scheme.onSurface, modifier = Modifier.weight(1f))
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Surface(
-                                            onClick = { onChange(design.applyCustomProp(prop.key, (num - 1).coerceAtLeast(0).toString())) },
+                                            onClick = {
+                                                onChange(design.applyCustomProp(prop.key, (num - stepDelta).coerceIn(minAllowed, maxAllowed).toString()))
+                                            },
                                             shape = CircleShape,
                                             color = scheme.surfaceContainerHigh,
                                             contentColor = scheme.onSurface
@@ -2491,7 +2959,9 @@ private fun CustomizeWidgetCard(
                                         }
                                         Text(num.toString(), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = scheme.onSurface)
                                         Surface(
-                                            onClick = { onChange(design.applyCustomProp(prop.key, (num + 1).toString())) },
+                                            onClick = {
+                                                onChange(design.applyCustomProp(prop.key, (num + stepDelta).coerceIn(minAllowed, maxAllowed).toString()))
+                                            },
                                             shape = CircleShape,
                                             color = scheme.primaryContainer,
                                             contentColor = scheme.onPrimaryContainer
@@ -2501,10 +2971,35 @@ private fun CustomizeWidgetCard(
                                     }
                                 }
                             }
+                            CustomProperty.TYPE_DATE -> {
+                                TextField(
+                                    value = prop.value,
+                                    onValueChange = { onChange(design.applyCustomProp(prop.key, it.take(10))) },
+                                    label = { Text("${prop.label} (YYYY-MM-DD)", fontSize = 11.sp) },
+                                    leadingIcon = { Icon(Icons.Rounded.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    placeholder = { Text("2027-03-28", fontSize = 12.sp) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = fieldColors,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            CustomProperty.TYPE_MULTILINE -> {
+                                TextField(
+                                    value = prop.value,
+                                    onValueChange = { onChange(design.applyCustomProp(prop.key, it.take(600))) },
+                                    label = { Text(prop.label, fontSize = 11.sp) },
+                                    minLines = 3,
+                                    maxLines = 5,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = fieldColors,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                             else -> {
                                 TextField(
                                     value = prop.value,
-                                    onValueChange = { onChange(design.applyCustomProp(prop.key, it.take(96))) },
+                                    onValueChange = { onChange(design.applyCustomProp(prop.key, it.take(120))) },
                                     label = { Text(prop.label, fontSize = 11.sp) },
                                     singleLine = true,
                                     shape = RoundedCornerShape(14.dp),
@@ -2517,68 +3012,25 @@ private fun CustomizeWidgetCard(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                TextField(
-                    value = design.eyebrow,
-                    onValueChange = { onChange(design.copy(eyebrow = it.take(28))) },
-                    label = { Text("Eyebrow", fontSize = 11.sp) },
-                    singleLine = true,
+            if (targetLabel.isNotBlank()) {
+                Surface(
                     shape = RoundedCornerShape(14.dp),
-                    colors = fieldColors,
-                    modifier = Modifier.weight(1f)
-                )
-                TextField(
-                    value = design.buttonLabel,
-                    onValueChange = { onChange(design.copy(buttonLabel = it.take(18))) },
-                    label = { Text("Button", fontSize = 11.sp) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = fieldColors,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            TextField(
-                value = design.title,
-                onValueChange = { onChange(design.copy(title = it.take(46))) },
-                label = { Text("Title", fontSize = 11.sp) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                colors = fieldColors,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            TextField(
-                value = design.subtitle,
-                onValueChange = { onChange(design.copy(subtitle = it.take(96))) },
-                label = { Text("Subtitle", fontSize = 11.sp) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                colors = fieldColors,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            // Destination & open-mode controls
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(scheme.surfaceContainerHigh.copy(alpha = 0.55f))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    color = scheme.surfaceContainerHigh.copy(alpha = 0.6f),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        "Destination & open behavior",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = scheme.primary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (design.url.isNotBlank() || design.targetPackage.isNotBlank()) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Opens: $targetLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
                         Surface(
                             onClick = onTestLaunch,
                             shape = RoundedCornerShape(999.dp),
@@ -2596,335 +3048,377 @@ private fun CustomizeWidgetCard(
                         }
                     }
                 }
-                TextField(
-                    value = design.url,
-                    onValueChange = { onChange(design.copy(url = it.take(1024))) },
-                    label = { Text("Link or app deep link URI", fontSize = 11.sp) },
-                    placeholder = { Text("https://… or spotify:… / obsidian://…", fontSize = 12.sp) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth()
-                )
+            }
+
+            // Collapsible generic appearance, layout & destination drawer
+            Surface(
+                onClick = { showAppearance = !showAppearance },
+                shape = RoundedCornerShape(14.dp),
+                color = scheme.surfaceContainerHigh
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilledTonalButton(
-                        onClick = { showAppPicker = true },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = scheme.surfaceContainerHigh,
-                            contentColor = scheme.onSurface
-                        ),
-                        modifier = Modifier.weight(1f).height(42.dp)
-                    ) {
-                        Icon(Icons.Rounded.Apps, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp), modifier = Modifier.weight(1f)) {
                         Text(
-                            if (design.targetPackage.isBlank()) "Pick installed app"
-                            else design.targetAppName.ifBlank { design.targetPackage },
+                            "Appearance, layout & size",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onSurface
+                        )
+                        Text(
+                            "${design.sizePreset} · ${layoutModeLabel(design.layoutMode)} · ${surfaceFinishLabel(design.surfaceFinish)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontWeight = FontWeight.SemiBold
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (design.targetPackage.isNotBlank()) {
-                        IconButton(
-                            onClick = { onChange(design.copy(targetPackage = "", targetAppName = "")) },
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Clear app", modifier = Modifier.size(17.dp))
-                        }
-                    }
-                }
-                val openModeChoices = listOf(
-                    WidgetDesign.OPEN_AUTO to "Auto",
-                    WidgetDesign.OPEN_BROWSER to "Default browser",
-                    WidgetDesign.OPEN_APP to "Installed app"
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(scheme.surfaceContainerHigh)
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    openModeChoices.forEach { (id, label) ->
-                        val active = design.openMode == id
-                        Surface(
-                            onClick = { onChange(design.copy(openMode = id)) },
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (active) scheme.primary else Color.Transparent,
-                            contentColor = if (active) scheme.onPrimary else scheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
-                                Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-            }
-
-            val sizes = listOf("2x1", "2x2", "4x2", "4x3")
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Size", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(scheme.surfaceContainerHigh)
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    sizes.forEach { preset ->
-                        val active = design.sizePreset == preset
-                        Surface(
-                            onClick = { onChange(design.copy(sizePreset = preset)) },
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (active) scheme.primary else Color.Transparent,
-                            contentColor = if (active) scheme.onPrimary else scheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
-                                Text(preset, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
-            }
-
-            val visualStyles = listOf(
-                WidgetDesign.STYLE_BENTO to "Bento",
-                WidgetDesign.STYLE_GLASS to "Glass",
-                WidgetDesign.STYLE_BOLD to "Bold",
-                WidgetDesign.STYLE_MINIMAL to "Minimal"
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Visual style", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(scheme.surfaceContainerHigh)
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    visualStyles.forEach { (id, label) ->
-                        val active = design.visualStyle == id
-                        Surface(
-                            onClick = { onChange(design.copy(visualStyle = id)) },
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (active) scheme.secondaryContainer else Color.Transparent,
-                            contentColor = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
-                                Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (design.kind == "progress") {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Progress", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                        Text("${design.progressPercent}% (${design.currentValue}/${design.targetValue})", style = MaterialTheme.typography.labelSmall, color = scheme.primary, fontWeight = FontWeight.Bold)
-                    }
-                    Slider(
-                        value = design.progressPercent.toFloat(),
-                        onValueChange = { pct ->
-                            val p = pct.toInt().coerceIn(0, 100)
-                            val cur = ((p / 100f) * design.targetValue.coerceAtLeast(1)).toInt()
-                            onChange(design.copy(progressPercent = p, currentValue = cur))
-                        },
-                        valueRange = 0f..100f
+                    Icon(
+                        if (showAppearance) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
                     )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showAppearance,
+                enter = expandVertically(
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)
+                ) + fadeIn(animationSpec = tween(180)),
+                exit = shrinkVertically(animationSpec = tween(160)) + fadeOut(animationSpec = tween(120))
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         TextField(
-                            value = design.targetValue.toString(),
-                            onValueChange = { raw ->
-                                val t = raw.filter { it.isDigit() }.toIntOrNull()?.coerceIn(1, 9999) ?: 100
-                                val cur = design.currentValue.coerceIn(0, t)
-                                onChange(design.copy(targetValue = t, currentValue = cur, progressPercent = ((cur * 100f) / t).toInt()))
-                            },
-                            label = { Text("Goal target", fontSize = 11.sp) },
+                            value = design.eyebrow,
+                            onValueChange = { onChange(design.copy(eyebrow = it.take(28))) },
+                            label = { Text("Eyebrow", fontSize = 11.sp) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             colors = fieldColors,
                             modifier = Modifier.weight(1f)
                         )
                         TextField(
-                            value = design.stepSize.toString(),
-                            onValueChange = { raw ->
-                                val s = raw.filter { it.isDigit() }.toIntOrNull()?.coerceIn(1, 500) ?: 1
-                                onChange(design.copy(stepSize = s))
-                            },
-                            label = { Text("+/− step", fontSize = 11.sp) },
+                            value = design.buttonLabel,
+                            onValueChange = { onChange(design.copy(buttonLabel = it.take(18))) },
+                            label = { Text("Button", fontSize = 11.sp) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             colors = fieldColors,
                             modifier = Modifier.weight(1f)
                         )
                     }
-                }
-            }
 
-            if (design.kind == "metric") {
-                val feedOptions = listOf(
-                    WidgetDesign.LIVE_NONE to "Manual",
-                    WidgetDesign.LIVE_WEATHER to "Weather",
-                    WidgetDesign.LIVE_CRYPTO to "BTC",
-                    WidgetDesign.LIVE_FX to "EUR/USD",
-                    WidgetDesign.LIVE_QUOTE to "Quote"
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Live data feed (no key needed)", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(feedOptions) { (id, label) ->
-                            val active = design.liveSource == id
-                            Surface(
-                                onClick = { onChange(design.copy(liveSource = id)) },
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (active) scheme.primaryContainer else scheme.surfaceContainerHigh,
-                                contentColor = if (active) scheme.onPrimaryContainer else scheme.onSurfaceVariant
-                            ) {
-                                Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp))
-                            }
-                        }
-                    }
-                    if (design.liveSource == WidgetDesign.LIVE_WEATHER) {
+                    TextField(
+                        value = design.title,
+                        onValueChange = { onChange(design.copy(title = it.take(46))) },
+                        label = { Text("Header title", fontSize = 11.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    TextField(
+                        value = design.subtitle,
+                        onValueChange = { onChange(design.copy(subtitle = it.take(96))) },
+                        label = { Text("Subtitle", fontSize = 11.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    // Destination & open-mode controls
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(scheme.surfaceContainerHigh.copy(alpha = 0.55f))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            "Destination & open behavior",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
                         TextField(
-                            value = design.liveCity,
-                            onValueChange = { onChange(design.copy(liveCity = it.take(40))) },
-                            label = { Text("City name", fontSize = 11.sp) },
+                            value = design.url,
+                            onValueChange = { onChange(design.copy(url = it.take(1024))) },
+                            label = { Text("Link or app deep link URI", fontSize = 11.sp) },
+                            placeholder = { Text("Optional — or pick an app / in-app shortcut below", fontSize = 12.sp) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             colors = fieldColors,
                             modifier = Modifier.fillMaxWidth()
                         )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    TextField(
-                        value = design.metricValue,
-                        onValueChange = { onChange(design.copy(metricValue = it.take(16))) },
-                        label = { Text("Value", fontSize = 11.sp) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = fieldColors,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextField(
-                        value = design.metricLabel,
-                        onValueChange = { onChange(design.copy(metricLabel = it.take(42))) },
-                        label = { Text("Unit label", fontSize = 11.sp) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = fieldColors,
-                        modifier = Modifier.weight(1.3f)
-                    )
-                }
-            }
-
-            if (design.kind == "list") {
-                TextField(
-                    value = design.items.joinToString("\n"),
-                    onValueChange = { raw ->
-                        val parsed = raw.split("\n").map { it.trim().take(70) }.filter { it.isNotBlank() }.take(5)
-                        val checked = List(parsed.size) { idx -> design.checkedItems.getOrElse(idx) { false } }
-                        onChange(design.copy(items = parsed, checkedItems = checked))
-                    },
-                    label = { Text("Checklist items (one per line)", fontSize = 11.sp) },
-                    minLines = 2,
-                    maxLines = 4,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Corners", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(scheme.surfaceContainerHigh)
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    corners.forEach { (id, label) ->
-                        val active = design.cornerStyle == id
-                        Surface(
-                            onClick = { onChange(design.copy(cornerStyle = id)) },
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (active) scheme.secondaryContainer else Color.Transparent,
-                            contentColor = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
+                        val appButtonLabel = buildString {
+                            val base = design.targetAppName.ifBlank { design.targetPackage }
+                            val scr = design.targetShortcutLabel.ifBlank {
+                                design.targetActivity.substringAfterLast('.').substringAfterLast('$')
+                            }
+                            if (base.isBlank() && scr.isBlank()) {
+                                append("Pick app or in-app shortcut")
+                            } else if (base.isNotBlank() && scr.isNotBlank()) {
+                                append("$base · $scr")
+                            } else {
+                                append(base.ifBlank { scr })
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
-                                Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                            FilledTonalButton(
+                                onClick = { showAppPicker = true },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = if (design.targetPackage.isNotBlank() || design.targetActivity.isNotBlank()) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                                    contentColor = if (design.targetPackage.isNotBlank() || design.targetActivity.isNotBlank()) scheme.onPrimaryContainer else scheme.onSurface
+                                ),
+                                modifier = Modifier.weight(1f).height(42.dp)
+                            ) {
+                                Icon(
+                                    if (design.targetShortcutLabel.isNotBlank() || design.targetActivity.isNotBlank()) Icons.Rounded.Bolt else Icons.Rounded.Apps,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(appButtonLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                            }
+                            if (design.targetPackage.isNotBlank() || design.targetActivity.isNotBlank() || design.targetShortcutLabel.isNotBlank()) {
+                                IconButton(
+                                    onClick = {
+                                        onChange(
+                                            design.copy(
+                                                targetPackage = "",
+                                                targetAppName = "",
+                                                targetActivity = "",
+                                                targetShortcutLabel = ""
+                                            )
+                                        )
+                                    },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Clear app", modifier = Modifier.size(17.dp))
+                                }
+                            }
+                        }
+                        val openModeChoices = listOf(
+                            WidgetDesign.OPEN_AUTO to "Auto",
+                            WidgetDesign.OPEN_BROWSER to "Default browser",
+                            WidgetDesign.OPEN_APP to "Installed app"
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(scheme.surfaceContainerHigh)
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            openModeChoices.forEach { (id, label) ->
+                                val active = design.openMode == id
+                                Surface(
+                                    onClick = { onChange(design.copy(openMode = id)) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (active) scheme.primary else Color.Transparent,
+                                    contentColor = if (active) scheme.onPrimary else scheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                        Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Color presets", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        val isDyn = design.colorMode == WidgetDesign.COLOR_DYNAMIC
-                        Surface(
-                            onClick = { onChange(design.copy(colorMode = WidgetDesign.COLOR_DYNAMIC)) },
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (isDyn) scheme.primaryContainer else scheme.surfaceContainerHigh,
-                            contentColor = if (isDyn) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+                    val sizes = listOf("2x1", "2x2", "4x2", "4x3")
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Size", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(scheme.surfaceContainerHigh)
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                "Dynamic",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            sizes.forEach { preset ->
+                                val active = design.sizePreset == preset
+                                Surface(
+                                    onClick = { onChange(design.copy(sizePreset = preset)) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (active) scheme.primary else Color.Transparent,
+                                    contentColor = if (active) scheme.onPrimary else scheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                        Text(preset, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Layout", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(LAYOUT_MODE_OPTIONS) { (id, label) ->
+                                val active = design.layoutMode == id
+                                Surface(
+                                    onClick = { onChange(design.copy(layoutMode = id)) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (active) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                                    contentColor = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant
+                                ) {
+                                    Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Surface finish", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(SURFACE_FINISH_OPTIONS) { (id, label) ->
+                                val active = design.surfaceFinish == id
+                                Surface(
+                                    onClick = {
+                                        onChange(design.copy(surfaceFinish = id, visualStyle = WidgetDesign.visualStyleForFinish(id)))
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (active) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                                    contentColor = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant
+                                ) {
+                                    Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    val feedOptions = listOf(
+                        WidgetDesign.LIVE_NONE to "Manual",
+                        WidgetDesign.LIVE_WEATHER to "Weather",
+                        WidgetDesign.LIVE_CRYPTO to "BTC",
+                        WidgetDesign.LIVE_FX to "EUR/USD",
+                        WidgetDesign.LIVE_QUOTE to "Quote"
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Live data feed", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(feedOptions) { (id, label) ->
+                                val active = design.liveSource == id
+                                Surface(
+                                    onClick = { onChange(design.copy(liveSource = id)) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (active) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                                    contentColor = if (active) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+                                ) {
+                                    Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp))
+                                }
+                            }
+                        }
+                        if (design.liveSource == WidgetDesign.LIVE_WEATHER) {
+                            TextField(
+                                value = design.liveCity,
+                                onValueChange = { onChange(design.copy(liveCity = it.take(40))) },
+                                label = { Text("Weather city", fontSize = 11.sp) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = fieldColors,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                     }
-                    items(swatches) { (triple, fgHex) ->
-                        val (name, bgHex, accentHex) = triple
-                        val selected = design.colorMode == WidgetDesign.COLOR_CUSTOM && design.backgroundColor.equals(bgHex, ignoreCase = true)
-                        Surface(
-                            onClick = {
-                                onChange(
-                                    design.copy(
-                                        colorMode = WidgetDesign.COLOR_CUSTOM,
-                                        backgroundColor = bgHex,
-                                        textColor = fgHex,
-                                        accentColor = accentHex
-                                    )
-                                )
-                            },
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHigh,
-                            border = if (selected) BorderStroke(1.5.dp, scheme.primary) else null
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Corners", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(scheme.surfaceContainerHigh)
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(android.graphics.Color.parseColor(accentHex)))
-                                )
-                                Text(name, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
+                            corners.forEach { (id, label) ->
+                                val active = design.cornerStyle == id
+                                Surface(
+                                    onClick = { onChange(design.copy(cornerStyle = id)) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (active) scheme.secondaryContainer else Color.Transparent,
+                                    contentColor = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                        Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Color presets", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item {
+                                val isDyn = design.colorMode == WidgetDesign.COLOR_DYNAMIC
+                                Surface(
+                                    onClick = { onChange(design.copy(colorMode = WidgetDesign.COLOR_DYNAMIC)) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (isDyn) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                                    contentColor = if (isDyn) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+                                ) {
+                                    Text(
+                                        "Dynamic",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                            items(swatches) { (triple, fgHex) ->
+                                val (name, bgHex, accentHex) = triple
+                                val selected = design.colorMode == WidgetDesign.COLOR_CUSTOM && design.backgroundColor.equals(bgHex, ignoreCase = true)
+                                Surface(
+                                    onClick = {
+                                        onChange(
+                                            design.copy(
+                                                colorMode = WidgetDesign.COLOR_CUSTOM,
+                                                backgroundColor = bgHex,
+                                                textColor = fgHex,
+                                                accentColor = accentHex
+                                            )
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                                    border = if (selected) BorderStroke(1.5.dp, scheme.primary) else null
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(12.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(android.graphics.Color.parseColor(accentHex)))
+                                        )
+                                        Text(name, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
+                                    }
+                                }
                             }
                         }
                     }
@@ -2955,38 +3449,147 @@ private fun CustomizeWidgetCard(
 private fun InstalledAppPickerDialog(
     selectedPackage: String,
     onDismiss: () -> Unit,
-    onSelect: (packageName: String, appName: String, suggestedUri: String?) -> Unit
+    onSelect: (
+        packageName: String,
+        appName: String,
+        activityName: String,
+        shortcutLabel: String,
+        suggestedUri: String?
+    ) -> Unit
 ) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     var query by remember { mutableStateOf("") }
+    var pickerTab by remember { mutableIntStateOf(0) } // 0 = Apps & screens, 1 = Shortcut pickers
     var apps by remember { mutableStateOf<List<InstalledAppInfo>?>(null) }
+    var shortcutProviders by remember { mutableStateOf<List<ShortcutProviderInfo>?>(null) }
+    var inspectingApp by remember { mutableStateOf<InstalledAppInfo?>(null) }
+    var appScreens by remember { mutableStateOf<List<InAppScreenInfo>?>(null) }
+    var pendingShortcutApp by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    val shortcutLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val fallbackPkg = pendingShortcutApp?.first.orEmpty()
+            val parsed = LinkLauncher.parseShortcutResult(result.data, fallbackPkg)
+            if (parsed != null) {
+                val chosenAppName = pendingShortcutApp?.second?.takeIf { it.isNotBlank() }
+                    ?: parsed.packageName
+                onSelect(
+                    parsed.packageName.ifBlank { fallbackPkg },
+                    chosenAppName,
+                    "",
+                    parsed.shortcutLabel,
+                    parsed.shortcutUri
+                )
+            }
+        }
+        pendingShortcutApp = null
+    }
 
     LaunchedEffect(Unit) {
         apps = withContext(Dispatchers.IO) { LinkLauncher.loadInstalledApps(context) }
+        shortcutProviders = withContext(Dispatchers.IO) { LinkLauncher.loadShortcutProviders(context) }
     }
 
-    val loaded = apps
-    val filtered = remember(loaded, query) {
-        val list = loaded.orEmpty()
+    LaunchedEffect(inspectingApp?.packageName) {
+        val target = inspectingApp
+        appScreens = if (target == null) {
+            null
+        } else {
+            withContext(Dispatchers.IO) { LinkLauncher.loadInAppScreens(context, target.packageName) }
+        }
+    }
+
+    val loadedApps = apps
+    val loadedShortcuts = shortcutProviders
+    val filteredApps = remember(loadedApps, query) {
+        val list = loadedApps.orEmpty()
         val q = query.trim().lowercase()
         if (q.isBlank()) list
         else list.filter { it.appName.lowercase().contains(q) || it.packageName.lowercase().contains(q) }
     }
+    val filteredShortcuts = remember(loadedShortcuts, query) {
+        val list = loadedShortcuts.orEmpty()
+        val q = query.trim().lowercase()
+        if (q.isBlank()) list
+        else list.filter {
+            it.appName.lowercase().contains(q) ||
+                it.shortcutLabel.lowercase().contains(q) ||
+                it.packageName.lowercase().contains(q)
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Pick installed phone app") },
+        title = {
+            val currentApp = inspectingApp
+            if (currentApp != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    IconButton(
+                        onClick = { inspectingApp = null; query = "" },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to apps")
+                    }
+                    Text(
+                        "Screens in ${currentApp.appName}",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            } else {
+                Text("Apps & in-app shortcuts")
+            }
+        },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                val currentApp = inspectingApp
+                if (currentApp == null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(scheme.surfaceContainerHigh)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf("Installed apps", "In-app shortcuts").forEachIndexed { idx, label ->
+                            val active = pickerTab == idx
+                            Surface(
+                                onClick = { pickerTab = idx },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (active) scheme.primary else Color.Transparent,
+                                contentColor = if (active) scheme.onPrimary else scheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                    Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 TextField(
                     value = query,
                     onValueChange = { query = it },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    placeholder = { Text("Search apps or package name…", fontSize = 13.sp) },
+                    placeholder = {
+                        Text(
+                            if (currentApp != null) "Filter screens inside ${currentApp.appName}…"
+                            else if (pickerTab == 1) "Search shortcut pickers (Settings, Chats, Drive)…"
+                            else "Search installed apps or package name…",
+                            fontSize = 13.sp
+                        )
+                    },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     colors = TextFieldDefaults.colors(
@@ -2997,7 +3600,187 @@ private fun InstalledAppPickerDialog(
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (loaded == null) {
+
+                if (currentApp != null) {
+                    val screens = appScreens
+                    val filteredScreens = remember(screens, query) {
+                        val list = screens.orEmpty()
+                        val q = query.trim().lowercase()
+                        if (q.isBlank()) list
+                        else list.filter { it.label.lowercase().contains(q) || it.activityName.lowercase().contains(q) }
+                    }
+                    Surface(
+                        onClick = { onSelect(currentApp.packageName, currentApp.appName, "", "", null) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = scheme.primaryContainer.copy(alpha = 0.72f),
+                        contentColor = scheme.onPrimaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Open ${currentApp.appName} home screen", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                    if (screens == null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Scanning in-app screens…", style = MaterialTheme.typography.bodySmall)
+                        }
+                    } else if (filteredScreens.isEmpty()) {
+                        Text(
+                            "This app does not expose internal screens or shortcut pickers. You can still select the app above.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 10.dp)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 270.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(filteredScreens, key = { it.activityName + it.isShortcutPicker }) { scr ->
+                                Surface(
+                                    onClick = {
+                                        if (scr.isShortcutPicker) {
+                                            pendingShortcutApp = currentApp.packageName to currentApp.appName
+                                            runCatching {
+                                                shortcutLauncher.launch(
+                                                    LinkLauncher.buildCreateShortcutIntent(currentApp.packageName, scr.activityName)
+                                                )
+                                            }
+                                        } else {
+                                            onSelect(currentApp.packageName, currentApp.appName, scr.activityName, scr.label, null)
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (scr.isShortcutPicker) scheme.secondaryContainer else scheme.surfaceContainerLow,
+                                    border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            if (scr.isShortcutPicker) Icons.Rounded.Bolt else Icons.Rounded.OpenInNew,
+                                            contentDescription = null,
+                                            tint = scheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                if (scr.isShortcutPicker) "Pick from app menu: ${scr.label}" else scr.label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                scr.activityName.substringAfterLast('.'),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = scheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (pickerTab == 1) {
+                    if (loadedShortcuts == null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.2.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text("Finding shortcut pickers…", style = MaterialTheme.typography.bodySmall)
+                        }
+                    } else if (filteredShortcuts.isEmpty()) {
+                        Text(
+                            "No Android shortcut providers matched. Try the Installed apps tab and tap Screens on any app.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 310.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(filteredShortcuts, key = { "${it.packageName}/${it.activityName}" }) { provider ->
+                                Surface(
+                                    onClick = {
+                                        pendingShortcutApp = provider.packageName to provider.appName
+                                        runCatching {
+                                            shortcutLauncher.launch(
+                                                LinkLauncher.buildCreateShortcutIntent(provider.packageName, provider.activityName)
+                                            )
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = scheme.surfaceContainerLow,
+                                    border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        if (provider.icon != null) {
+                                            Image(
+                                                bitmap = provider.icon.asImageBitmap(),
+                                                contentDescription = provider.shortcutLabel,
+                                                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp))
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(RoundedCornerShape(9.dp))
+                                                    .background(scheme.secondaryContainer),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                provider.shortcutLabel,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                provider.appName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = scheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Icon(Icons.Rounded.Bolt, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (loadedApps == null) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
                         horizontalArrangement = Arrangement.Center,
@@ -3007,7 +3790,7 @@ private fun InstalledAppPickerDialog(
                         Spacer(Modifier.width(10.dp))
                         Text("Loading installed apps…", style = MaterialTheme.typography.bodySmall)
                     }
-                } else if (filtered.isEmpty()) {
+                } else if (filteredApps.isEmpty()) {
                     Text(
                         "No matching apps found on this device.",
                         style = MaterialTheme.typography.bodySmall,
@@ -3016,10 +3799,10 @@ private fun InstalledAppPickerDialog(
                     )
                 } else {
                     LazyColumn(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 310.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(filtered, key = { it.packageName }) { app ->
+                        items(filteredApps, key = { it.packageName }) { app ->
                             val isSelected = app.packageName == selectedPackage
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
@@ -3030,7 +3813,7 @@ private fun InstalledAppPickerDialog(
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onSelect(app.packageName, app.appName, null) }
+                                    .clickable { onSelect(app.packageName, app.appName, "", "", null) }
                             ) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -3073,15 +3856,25 @@ private fun InstalledAppPickerDialog(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        if (isSelected) {
-                                            Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = scheme.primary, modifier = Modifier.size(18.dp))
+                                        Surface(
+                                            onClick = { inspectingApp = app; query = "" },
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (app.supportsShortcutPicker) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                                            contentColor = if (app.supportsShortcutPicker) scheme.onSecondaryContainer else scheme.onSurface
+                                        ) {
+                                            Text(
+                                                "Screens",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                            )
                                         }
                                     }
                                     if (app.deepLinkExamples.isNotEmpty()) {
                                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             items(app.deepLinkExamples) { exampleUri ->
                                                 Surface(
-                                                    onClick = { onSelect(app.packageName, app.appName, exampleUri) },
+                                                    onClick = { onSelect(app.packageName, app.appName, "", "", exampleUri) },
                                                     shape = RoundedCornerShape(999.dp),
                                                     color = scheme.surfaceContainerHigh
                                                 ) {
@@ -3105,7 +3898,7 @@ private fun InstalledAppPickerDialog(
         },
         confirmButton = {
             if (selectedPackage.isNotBlank()) {
-                TextButton(onClick = { onSelect("", "", null) }) {
+                TextButton(onClick = { onSelect("", "", "", "", null) }) {
                     Text("Clear app")
                 }
             }

@@ -133,7 +133,7 @@ class WidgetConfigureActivity : ComponentActivity() {
                                                     .padding(horizontal = 8.dp, vertical = 3.dp)
                                             ) {
                                                 Text(
-                                                    "${design.visualStyle.replaceFirstChar { it.uppercase() }} · ${design.kind}",
+                                                    "${design.surfaceFinish.replace('-', ' ').replaceFirstChar { it.uppercase() }} · ${design.layoutMode.replace('-', ' ')}",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = accent,
                                                     fontWeight = FontWeight.SemiBold
@@ -151,37 +151,65 @@ class WidgetConfigureActivity : ComponentActivity() {
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        if (design.kind == "progress") {
-                                            LinearProgressIndicator(
-                                                progress = { (design.progressPercent / 100f).coerceIn(0f, 1f) },
-                                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)),
-                                                color = accent,
-                                                trackColor = fg.copy(alpha = 0.14f)
-                                            )
-                                            Text(
-                                                design.metricLabel.ifBlank { "${design.progressPercent}% complete" },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = muted
-                                            )
-                                        } else if (design.kind == "metric" && design.metricValue.isNotBlank()) {
-                                            Text(
-                                                design.metricValue,
-                                                style = MaterialTheme.typography.headlineSmall,
-                                                color = accent,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        } else if (design.kind == "list" && design.items.isNotEmpty()) {
-                                            design.items.take(2).forEach { row ->
-                                                Text("• $row", style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        val firstBlock = design.effectiveBlocks().firstOrNull()
+                                        when (firstBlock?.type) {
+                                            WidgetBlock.RING_GAUGE, WidgetBlock.BAR_METER -> {
+                                                val safeT = firstBlock.target.coerceAtLeast(1)
+                                                val pct = (firstBlock.current.toFloat() / safeT.toFloat()).coerceIn(0f, 1f)
+                                                LinearProgressIndicator(
+                                                    progress = { pct },
+                                                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)),
+                                                    color = accent,
+                                                    trackColor = fg.copy(alpha = 0.14f)
+                                                )
+                                                Text(
+                                                    "${firstBlock.current}/${safeT} ${firstBlock.unit}".trim(),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = muted
+                                                )
                                             }
-                                        } else if (design.subtitle.isNotBlank()) {
-                                            Text(
-                                                design.subtitle,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = muted,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            WidgetBlock.COUNTDOWN -> {
+                                                val dInfo = WidgetDesign.computeDaysUntil(firstBlock.targetDate)
+                                                Text(
+                                                    "${firstBlock.eventTitle.ifBlank { design.title }} · ${dInfo?.second ?: firstBlock.targetDate}",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = accent,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            WidgetBlock.FLASHCARD -> {
+                                                Text(
+                                                    firstBlock.entries.firstOrNull() ?: design.subtitle,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = muted,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            WidgetBlock.HERO_STAT -> {
+                                                Text(
+                                                    firstBlock.value.ifBlank { design.metricValue },
+                                                    style = MaterialTheme.typography.headlineSmall,
+                                                    color = accent,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                            WidgetBlock.CHECKLIST -> {
+                                                firstBlock.items.take(2).forEach { row ->
+                                                    Text("• ${row.text}", style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                            }
+                                            else -> if (design.subtitle.isNotBlank()) {
+                                                Text(
+                                                    design.subtitle,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = muted,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                         Spacer(Modifier.height(2.dp))
                                         Text(

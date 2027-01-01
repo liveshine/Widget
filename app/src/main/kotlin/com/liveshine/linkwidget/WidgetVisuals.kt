@@ -142,10 +142,57 @@ object WidgetVisuals {
         return bitmap
     }
 
+    fun renderBarMeter(
+        current: Int,
+        target: Int,
+        segments: Int,
+        trackColor: Int,
+        accentColor: Int,
+        widthPx: Int = 360,
+        heightPx: Int = 36
+    ): Bitmap {
+        val w = widthPx.coerceIn(140, 640)
+        val h = heightPx.coerceIn(20, 64)
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val safeTarget = max(1, target)
+        val ratio = min(1f, max(0f, current.toFloat() / safeTarget.toFloat()))
+        val radius = h / 2f
+
+        val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = trackColor
+        }
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = accentColor
+        }
+
+        if (segments in 4..12) {
+            val gap = 8f
+            val segW = (w - gap * (segments - 1)) / segments.toFloat()
+            val filledCount = (ratio * segments).toInt().coerceIn(0, segments)
+            for (i in 0 until segments) {
+                val left = i * (segW + gap)
+                val r = RectF(left, 2f, left + segW, h - 2f)
+                canvas.drawRoundRect(r, radius, radius, if (i < filledCount) fillPaint else trackPaint)
+            }
+        } else {
+            val bgRect = RectF(0f, 2f, w.toFloat(), h - 2f)
+            canvas.drawRoundRect(bgRect, radius, radius, trackPaint)
+            val fillW = w * ratio
+            if (fillW > 4f) {
+                val fgRect = RectF(0f, 2f, fillW.coerceAtLeast(h.toFloat()), h - 2f)
+                canvas.drawRoundRect(fgRect, radius, radius, fillPaint)
+            }
+        }
+        return bitmap
+    }
+
     fun renderBackdrop(
         bgColor: Int,
         accentColor: Int,
-        visualStyle: String,
+        surfaceFinish: String,
         widthPx: Int = 600,
         heightPx: Int = 340,
         cornerRadiusPx: Float = 56f
@@ -161,12 +208,20 @@ object WidgetVisuals {
         canvas.save()
         canvas.clipPath(path)
 
-        when (visualStyle) {
-            WidgetDesign.STYLE_GLASS -> {
+        val normalizedFinish = when (surfaceFinish.lowercase()) {
+            WidgetDesign.STYLE_GLASS -> WidgetDesign.FINISH_FROSTED
+            WidgetDesign.STYLE_BOLD -> WidgetDesign.FINISH_OBSIDIAN
+            WidgetDesign.STYLE_MINIMAL -> WidgetDesign.FINISH_MATTE
+            WidgetDesign.STYLE_BENTO -> WidgetDesign.FINISH_LAYERED
+            else -> surfaceFinish.lowercase()
+        }
+
+        when (normalizedFinish) {
+            WidgetDesign.FINISH_FROSTED -> {
                 val base = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     shader = LinearGradient(
                         0f, 0f, w.toFloat(), h.toFloat(),
-                        blend(bgColor, Color.WHITE, 0.10f),
+                        blend(bgColor, Color.WHITE, 0.11f),
                         blend(bgColor, Color.BLACK, 0.12f),
                         Shader.TileMode.CLAMP
                     )
@@ -175,25 +230,55 @@ object WidgetVisuals {
                 val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     shader = RadialGradient(
                         w * 0.88f, h * 0.12f, max(w, h) * 0.65f,
-                        withAlpha(accentColor, 85),
+                        withAlpha(accentColor, 88),
                         Color.TRANSPARENT,
                         Shader.TileMode.CLAMP
                     )
                 }
                 canvas.drawRect(rect, glow)
             }
-            WidgetDesign.STYLE_BOLD -> {
+            WidgetDesign.FINISH_OBSIDIAN -> {
                 val base = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     shader = LinearGradient(
                         0f, 0f, w.toFloat(), h.toFloat(),
-                        blend(bgColor, accentColor, 0.18f),
+                        blend(bgColor, accentColor, 0.22f),
                         bgColor,
                         Shader.TileMode.CLAMP
                     )
                 }
                 canvas.drawRect(rect, base)
             }
-            WidgetDesign.STYLE_MINIMAL -> {
+            WidgetDesign.FINISH_PAPER -> {
+                val base = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        0f, 0f, 0f, h.toFloat(),
+                        blend(bgColor, Color.WHITE, 0.04f),
+                        bgColor,
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(rect, base)
+            }
+            WidgetDesign.FINISH_DOT_MATRIX -> {
+                canvas.drawColor(bgColor)
+                val lum = (0.299 * Color.red(bgColor) + 0.587 * Color.green(bgColor) + 0.114 * Color.blue(bgColor)) / 255.0
+                val dotColor = withAlpha(if (lum < 0.5) Color.WHITE else Color.BLACK, 28)
+                val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL
+                    color = dotColor
+                }
+                val step = 18f
+                var y = 10f
+                while (y < h) {
+                    var x = 10f
+                    while (x < w) {
+                        canvas.drawCircle(x, y, 1.8f, dotPaint)
+                        x += step
+                    }
+                    y += step
+                }
+            }
+            WidgetDesign.FINISH_MATTE -> {
                 canvas.drawColor(bgColor)
             }
             else -> {
@@ -219,16 +304,13 @@ object WidgetVisuals {
         }
         canvas.restore()
 
-        val borderAlpha = when (visualStyle) {
-            WidgetDesign.STYLE_GLASS -> 88
-            WidgetDesign.STYLE_BOLD -> 58
-            WidgetDesign.STYLE_MINIMAL -> 52
-            else -> 44
-        }
-        val strokeColor = if (visualStyle == WidgetDesign.STYLE_MINIMAL) {
-            withAlpha(accentColor, borderAlpha)
-        } else {
-            withAlpha(Color.WHITE, borderAlpha)
+        val strokeColor = when (normalizedFinish) {
+            WidgetDesign.FINISH_FROSTED -> withAlpha(Color.WHITE, 88)
+            WidgetDesign.FINISH_OBSIDIAN -> withAlpha(accentColor, 110)
+            WidgetDesign.FINISH_DOT_MATRIX -> withAlpha(Color.WHITE, 64)
+            WidgetDesign.FINISH_PAPER -> withAlpha(accentColor, 72)
+            WidgetDesign.FINISH_MATTE -> withAlpha(accentColor, 48)
+            else -> withAlpha(Color.WHITE, 44)
         }
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
