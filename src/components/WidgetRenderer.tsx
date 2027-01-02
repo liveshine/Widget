@@ -26,6 +26,7 @@ import {
   type WidgetDesign,
   type WidgetSize,
 } from '../utils/widgetSchema';
+import { NothingWidgetReplica } from './NothingWidgetReplica';
 
 interface WidgetRendererProps {
   design: WidgetDesign;
@@ -271,6 +272,18 @@ export function WidgetRenderer({
     setImgFailed(false);
   }, [design.imageUrl]);
 
+  if (design.replicaId) {
+    return (
+      <NothingWidgetReplica
+        design={design}
+        size={size}
+        thumbnail={compactPreview}
+        onUpdate={onUpdate}
+        onLaunchTarget={onLaunchTarget}
+      />
+    );
+  }
+
   const finish: SurfaceFinish =
     design.surfaceFinish ||
     (design.visualStyle === 'glass'
@@ -347,13 +360,17 @@ export function WidgetRenderer({
 
   const sizeClass = compactPreview
     ? 'min-h-[96px] w-full'
-    : size === '2x1'
-      ? 'h-[98px] w-full'
-      : size === '2x2'
-        ? 'h-[184px] w-[184px]'
-        : size === '4x2'
-          ? 'h-[172px] w-full'
-          : 'h-[288px] w-full';
+    : size === '1x1'
+      ? 'h-[96px] w-[96px]'
+      : size === '2x1'
+        ? 'h-[98px] w-full'
+        : size === '2x2'
+          ? 'h-[184px] w-[184px]'
+          : size === '3x2'
+            ? 'h-[264px] w-[208px]'
+            : size === '4x2'
+              ? 'h-[172px] w-full'
+              : 'h-[288px] w-full';
 
   const blocks = effectiveBlocks(design);
   const hasImage = Boolean(design.imageUrl) && !imgFailed;

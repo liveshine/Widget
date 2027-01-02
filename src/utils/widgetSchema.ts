@@ -18,7 +18,7 @@ export type WidgetKind =
   | 'calendar'
   | 'media';
 
-export type WidgetSize = '2x1' | '2x2' | '4x2' | '4x3';
+export type WidgetSize = '1x1' | '2x1' | '2x2' | '3x2' | '4x2' | '4x3';
 
 export type ColorMode = 'dynamic' | 'ai' | 'custom';
 
@@ -167,6 +167,10 @@ export interface WidgetDesign {
   customProps?: CustomProperty[];
   designNotes?: string;
   createdByAi?: boolean;
+  replicaId?: string;
+  replicaCategory?: string;
+  replicaShape?: 'responsive' | 'square';
+  replicaState?: Record<string, string | number | boolean>;
   updatedAt: number;
 }
 
@@ -2281,7 +2285,7 @@ export function sanitizeWidgetDesign(
 
   const sizePreset: WidgetSize =
     options.sizePreset ??
-    (['2x1', '2x2', '4x2', '4x3'].includes(raw.sizePreset ?? '')
+    (['1x1', '2x1', '2x2', '3x2', '4x2', '4x3'].includes(raw.sizePreset ?? '')
       ? (raw.sizePreset as WidgetSize)
       : '4x2');
 
@@ -2447,6 +2451,18 @@ export function sanitizeWidgetDesign(
     customProps: syncCustomPropsWithBlocks(sanitizeCustomProps(raw.customProps), blocks),
     designNotes: typeof raw.designNotes === 'string' ? raw.designNotes.trim().slice(0, 160) : undefined,
     createdByAi: options.createdByAi ?? Boolean(raw.createdByAi),
+    ...(typeof raw.replicaId === 'string' && raw.replicaId.trim()
+      ? { replicaId: raw.replicaId.trim().slice(0, 64) }
+      : {}),
+    ...(typeof raw.replicaCategory === 'string' && raw.replicaCategory.trim()
+      ? { replicaCategory: raw.replicaCategory.trim().slice(0, 32) }
+      : {}),
+    ...(raw.replicaShape === 'responsive' || raw.replicaShape === 'square'
+      ? { replicaShape: raw.replicaShape }
+      : {}),
+    ...(raw.replicaState && typeof raw.replicaState === 'object' && !Array.isArray(raw.replicaState)
+      ? { replicaState: raw.replicaState }
+      : {}),
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
   };
 }

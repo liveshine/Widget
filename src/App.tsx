@@ -11,19 +11,21 @@ import {
   type WallpaperPreset,
 } from './utils/materialTheme';
 import { SEED_WIDGETS, sanitizeWidgetDesign, type WidgetDesign } from './utils/widgetSchema';
+import { NOTHING_REPLICA_WIDGETS } from './utils/nothingPack';
 import { downloadAndroidRepoZip } from './android/refactoredRepo';
 import { TopBar, type ActiveTab } from './components/TopBar';
 import { AndroidAppPreview } from './components/AndroidAppPreview';
 import { AndroidExportView } from './components/AndroidExportView';
 
-const STORAGE_KEY = 'widget_studio_m3_library_v4';
+const DEFAULT_LIBRARY: WidgetDesign[] = [...NOTHING_REPLICA_WIDGETS, ...SEED_WIDGETS];
+const STORAGE_KEY = 'widget_studio_m3_library_v5';
 const THEME_KEY = 'widget_studio_m3_theme_v1';
 const FALLBACK_SAGE_SEED = '#3B6352';
 
 function loadLibrary(): WidgetDesign[] {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw === null) return SEED_WIDGETS;
+    if (raw === null) return DEFAULT_LIBRARY;
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
       return parsed.map((item) => sanitizeWidgetDesign(item));
@@ -31,7 +33,7 @@ function loadLibrary(): WidgetDesign[] {
   } catch {
     // ignore storage errors
   }
-  return SEED_WIDGETS;
+  return DEFAULT_LIBRARY;
 }
 
 function loadThemePrefs(): {
@@ -69,7 +71,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('preview');
   const [library, setLibrary] = useState<WidgetDesign[]>(() => loadLibrary());
   const [activeDesign, setActiveDesign] = useState<WidgetDesign>(
-    () => loadLibrary()[0] ?? SEED_WIDGETS[0]
+    () => loadLibrary()[0] ?? DEFAULT_LIBRARY[0]
   );
   const [themePrefs, setThemePrefs] = useState(() => loadThemePrefs());
   const [downloading, setDownloading] = useState(false);
@@ -166,6 +168,7 @@ export default function App() {
         ...p,
         ...(p.options ? { options: [...p.options] } : {}),
       })),
+      ...(item.replicaState ? { replicaState: { ...item.replicaState } } : {}),
       updatedAt: Date.now(),
     };
     setLibrary((prev) => [copy, ...prev]);
@@ -190,9 +193,9 @@ export default function App() {
   };
 
   const handleRestoreExamples = () => {
-    setLibrary(SEED_WIDGETS);
-    setActiveDesign(SEED_WIDGETS[0]);
-    notify('Loaded 5 AI-generated test widgets');
+    setLibrary(DEFAULT_LIBRARY);
+    setActiveDesign(DEFAULT_LIBRARY[0]);
+    notify(`Loaded all ${DEFAULT_LIBRARY.length} widgets`);
   };
 
   const handleDownloadZip = async () => {

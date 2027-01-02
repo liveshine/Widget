@@ -5,6 +5,8 @@
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Outfit", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-dot: "Doto", "JetBrains Mono", ui-monospace, monospace;
+  --font-serif-clock: "Playfair Display", Georgia, serif;
 
   --color-m3-primary: var(--m3-primary);
   --color-m3-on-primary: var(--m3-on-primary);
@@ -117,3 +119,12 @@ body {
   background-color: var(--m3-outline-variant);
   border-radius: 999px;
 }
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+

@@ -74,6 +74,8 @@ import {
   type WidgetSize,
 } from '../utils/widgetSchema';
 import { ALL_REPO_FILES } from '../android/refactoredRepo';
+import { REPLICA_CATEGORIES, type ReplicaCategory } from '../utils/nothingPack';
+import { NothingWidgetReplica } from './NothingWidgetReplica';
 import { WidgetRenderer } from './WidgetRenderer';
 
 export type PhoneScreenMode = 'app' | 'home';
@@ -101,7 +103,7 @@ interface AndroidAppPreviewProps {
   onNotify: (message: string) => void;
 }
 
-const SIZES: WidgetSize[] = ['2x1', '2x2', '4x2', '4x3'];
+const SIZES: WidgetSize[] = ['1x1', '2x1', '2x2', '3x2', '4x2', '4x3'];
 const CORNER_STYLES: { id: CornerStyle; label: string }[] = [
   { id: 'system', label: 'System' },
   { id: 'rounded', label: 'Soft' },
@@ -250,6 +252,8 @@ export function AndroidAppPreview({
   const [editingDraft, setEditingDraft] = useState<WidgetDesign | null>(null);
   const [showLibraryAppearance, setShowLibraryAppearance] = useState(false);
   const [showInspectorAppearance, setShowInspectorAppearance] = useState(false);
+  const [libraryShape, setLibraryShape] = useState<'all' | 'responsive' | 'square'>('responsive');
+  const [libraryCategory, setLibraryCategory] = useState<ReplicaCategory>('all');
 
   // Selectable AI model & reasoning effort (persisted locally)
   const [selectedModel, setSelectedModel] = useState<WebModelId>(() => {
@@ -1090,6 +1094,7 @@ export function AndroidAppPreview({
       metricLabel: updated.metricLabel,
       items: updated.items,
       checkedItems: updated.checkedItems,
+      ...(updated.replicaState ? { replicaState: updated.replicaState } : {}),
     });
   };
 
@@ -2663,7 +2668,7 @@ export function AndroidAppPreview({
                               className="mt-1 text-xs"
                               style={{ color: scheme.onSurfaceVariant }}
                             >
-                              Create a new AI widget or load the 5 AI test widgets.
+                              Create a new AI widget or restore all 96 library widgets.
                             </p>
                             <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
                               <motion.button
@@ -2692,207 +2697,258 @@ export function AndroidAppPreview({
                                   color: scheme.onSecondaryContainer,
                                 }}
                               >
-                                Load 5 AI widgets
+                                Load all 96 widgets
                               </motion.button>
                             </div>
                           </motion.div>
                         ) : (
                           <>
-                            <div className="flex items-center justify-between px-1 pb-0.5">
-                              <span
-                                data-testid="apk-library-count"
-                                className="text-[11px] font-semibold tabular-nums"
-                                style={{ color: scheme.onSurfaceVariant }}
-                              >
-                                {library.length} {library.length === 1 ? 'widget' : 'widgets'}
-                              </span>
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  data-testid="apk-library-clear-btn"
-                                  onClick={onClearLibrary}
-                                  className="inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[10px] font-semibold"
-                                  style={{
-                                    borderColor: `${scheme.outlineVariant}88`,
-                                    color: scheme.onSurfaceVariant,
-                                  }}
+                            <div className="flex flex-col gap-2">
+                              <div className="flex items-center justify-between px-1">
+                                <span
+                                  data-testid="apk-library-count"
+                                  className="text-[11px] font-semibold tabular-nums"
+                                  style={{ color: scheme.onSurfaceVariant }}
                                 >
-                                  <Trash2 className="h-3 w-3" aria-hidden="true" />
-                                  Clear
-                                </button>
-                                <button
-                                  type="button"
-                                  data-testid="apk-library-new-btn"
-                                  onClick={() => switchApkTab('create')}
-                                  className="inline-flex h-7 items-center gap-1 rounded-full px-3 text-[10px] font-semibold"
-                                  style={{
-                                    backgroundColor: scheme.secondaryContainer,
-                                    color: scheme.onSecondaryContainer,
-                                  }}
-                                >
-                                  <Plus className="h-3 w-3" aria-hidden="true" />
-                                  New
-                                </button>
+                                  {library.length} {library.length === 1 ? 'widget' : 'widgets'}
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    data-testid="apk-library-clear-btn"
+                                    onClick={onClearLibrary}
+                                    className="inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[10px] font-semibold"
+                                    style={{
+                                      borderColor: `${scheme.outlineVariant}88`,
+                                      color: scheme.onSurfaceVariant,
+                                    }}
+                                  >
+                                    <Trash2 className="h-3 w-3" aria-hidden="true" />
+                                    Clear
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid="apk-library-new-btn"
+                                    onClick={() => switchApkTab('create')}
+                                    className="inline-flex h-7 items-center gap-1 rounded-full px-3 text-[10px] font-semibold"
+                                    style={{
+                                      backgroundColor: scheme.secondaryContainer,
+                                      color: scheme.onSecondaryContainer,
+                                    }}
+                                  >
+                                    <Plus className="h-3 w-3" aria-hidden="true" />
+                                    New
+                                  </button>
+                                </div>
                               </div>
-                            </div>
-                            <AnimatePresence mode="popLayout" initial={false}>
-                              {library.map((item, idx) => {
-                              const isSelected = item.id === design.id;
-                              const isAi = Boolean(item.createdByAi);
-                              const swatchBg =
-                                item.colorMode === 'dynamic'
-                                  ? scheme.primaryContainer
-                                  : item.backgroundColor;
-                              const swatchDot =
-                                item.colorMode === 'dynamic'
-                                  ? scheme.primary
-                                  : item.accentColor;
-                              return (
-                                <motion.div
-                                  key={item.id}
-                                  layout
-                                  initial={{ opacity: 0, y: 12, scale: 0.96 }}
-                                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                                  exit={{ opacity: 0, x: -24, scale: 0.94 }}
-                                  transition={{
-                                    ...STUDIO_SPRING,
-                                    delay: Math.min(idx * 0.035, 0.14),
-                                  }}
-                                  data-testid={`apk-library-item-${item.id}`}
-                                  className="flex flex-col gap-2.5 rounded-3xl p-3.5"
-                                  style={{
-                                    backgroundColor: scheme.surfaceLow,
-                                    border: `1px solid ${isSelected ? scheme.primary : `${scheme.outlineVariant}6B`}`,
-                                  }}
-                                >
-                                  <div className="flex items-center gap-3">
-                                    <span
-                                      className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-2xl"
-                                      style={{ backgroundColor: swatchBg }}
+
+                              {/* Responsive / Square Tabs matching reference screenshots */}
+                              <div
+                                className="grid grid-cols-3 border-b"
+                                style={{ borderColor: `${scheme.outlineVariant}66` }}
+                              >
+                                {(
+                                  [
+                                    { id: 'responsive', label: 'Responsive' },
+                                    { id: 'square', label: 'Square' },
+                                    { id: 'all', label: 'All' },
+                                  ] as const
+                                ).map((tab) => {
+                                  const active = libraryShape === tab.id;
+                                  return (
+                                    <button
+                                      key={tab.id}
+                                      type="button"
+                                      data-testid={`apk-library-shape-${tab.id}`}
+                                      onClick={() => setLibraryShape(tab.id)}
+                                      className="relative pb-2 pt-1 text-[11px] font-semibold transition-colors"
+                                      style={{
+                                        color: active ? scheme.onSurface : scheme.onSurfaceVariant,
+                                      }}
                                     >
-                                      {item.imageUrl ? (
-                                        <img
-                                          src={item.imageUrl}
-                                          alt={item.title}
-                                          className="h-full w-full object-cover"
-                                        />
-                                      ) : (
+                                      {tab.label}
+                                      {active && (
                                         <span
-                                          className="h-4 w-4 rounded-full"
-                                          style={{ backgroundColor: swatchDot }}
+                                          className="absolute inset-x-4 bottom-0 h-[2px] rounded-full"
+                                          style={{ backgroundColor: '#D71921' }}
                                         />
                                       )}
-                                    </span>
-                                    <div className="min-w-0 flex-1">
-                                      <div className="flex items-center gap-1.5">
-                                        <div
-                                          className="truncate text-[13px] font-semibold"
-                                          style={{ color: scheme.onSurface }}
-                                        >
-                                          {item.title}
-                                        </div>
-                                        <span
-                                          className="shrink-0 rounded-full px-2 py-0.5 text-[9px] font-semibold"
-                                          style={{
-                                            backgroundColor: isAi
-                                              ? scheme.primaryContainer
-                                              : scheme.surfaceHigh,
-                                            color: isAi
-                                              ? scheme.onPrimaryContainer
-                                              : scheme.onSurfaceVariant,
-                                          }}
-                                        >
-                                          {isAi ? 'AI' : 'Starter'}
-                                        </span>
-                                      </div>
-                                      <div
-                                        className="mt-0.5 truncate text-[10px]"
-                                        style={{ color: scheme.onSurfaceVariant }}
-                                      >
-                                        {item.sizePreset} ·{' '}
-                                        {SURFACE_FINISHES.find((f) => f.id === item.surfaceFinish)?.label ||
-                                          item.visualStyle}{' '}
-                                        · {effectiveBlocks(item).length}{' '}
-                                        {effectiveBlocks(item).length === 1 ? 'block' : 'blocks'}
-                                        {describeLinkTarget(item) ? ` · ${describeLinkTarget(item)}` : ''}
-                                      </div>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      data-testid={`apk-library-dup-${item.id}`}
-                                      onClick={() => {
-                                        onDuplicateWidget(item);
-                                        showPhoneToast(`Duplicated ${item.title}`);
-                                      }}
-                                      aria-label={`Duplicate ${item.title}`}
-                                      className="rounded-full p-1.5 transition-opacity hover:opacity-75"
-                                      style={{ color: scheme.onSurfaceVariant }}
-                                    >
-                                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                                     </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => onDeleteFromLibrary(item.id)}
-                                      aria-label={`Delete ${item.title}`}
-                                      className="rounded-full p-1.5 transition-opacity hover:opacity-75"
-                                      style={{ color: scheme.onSurfaceVariant }}
-                                    >
-                                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                    </button>
-                                  </div>
+                                  );
+                                })}
+                              </div>
 
-                                  <div className="flex items-center gap-2">
-                                    <motion.button
-                                      whileTap={{ scale: 0.94 }}
-                                      transition={PILL_SPRING}
-                                      type="button"
-                                      onClick={() => {
-                                        onSelectFromLibrary(item);
-                                        showPhoneToast(`Active widget: ${item.title}`);
-                                      }}
-                                      className="rounded-full px-3.5 py-1.5 text-[11px] font-semibold"
-                                      style={{
-                                        backgroundColor: isSelected
-                                          ? scheme.primary
-                                          : scheme.secondaryContainer,
-                                        color: isSelected
-                                          ? scheme.onPrimary
-                                          : scheme.onSecondaryContainer,
-                                      }}
-                                    >
-                                      {isSelected ? 'Active' : 'Use'}
-                                    </motion.button>
-                                    <motion.button
-                                      whileTap={{ scale: 0.94 }}
-                                      transition={PILL_SPRING}
-                                      type="button"
-                                      data-testid={`apk-library-edit-${item.id}`}
-                                      onClick={() => handleOpenEditor(item)}
-                                      className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold"
-                                      style={{
-                                        backgroundColor: scheme.surfaceHigh,
-                                        color: scheme.onSurface,
-                                      }}
-                                    >
-                                      <Pencil className="h-3 w-3" aria-hidden="true" />
-                                      Edit
-                                    </motion.button>
+                              {/* Compact category filter strip */}
+                              <div className="flex gap-1 overflow-x-auto pb-1 no-scrollbar">
+                                {REPLICA_CATEGORIES.map((cat) => {
+                                  const active = libraryCategory === cat.id;
+                                  return (
                                     <button
+                                      key={cat.id}
                                       type="button"
-                                      onClick={() => {
-                                        onSelectFromLibrary(item);
-                                        setPhoneMode('home');
+                                      onClick={() => setLibraryCategory(cat.id)}
+                                      className="shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors"
+                                      style={{
+                                        backgroundColor: active ? '#D71921' : scheme.surfaceHigh,
+                                        color: active ? '#FFFFFF' : scheme.onSurfaceVariant,
                                       }}
-                                      className="ml-auto rounded-full px-3 py-1.5 text-[11px] font-semibold"
-                                      style={{ color: scheme.primary }}
                                     >
-                                      Pin
+                                      {cat.label}
                                     </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            {(() => {
+                              const filtered = library.filter((item) => {
+                                const shapeMatch =
+                                  libraryShape === 'all' ||
+                                  (item.replicaShape
+                                    ? item.replicaShape === libraryShape
+                                    : libraryShape === 'responsive'
+                                      ? item.sizePreset !== '2x2' && item.sizePreset !== '1x1'
+                                      : item.sizePreset === '2x2' || item.sizePreset === '1x1');
+                                const catMatch =
+                                  libraryCategory === 'all' ||
+                                  item.replicaCategory === libraryCategory;
+                                return shapeMatch && catMatch;
+                              });
+
+                              if (filtered.length === 0) {
+                                return (
+                                  <div
+                                    className="rounded-2xl p-4 text-center text-[11px]"
+                                    style={{ backgroundColor: scheme.surfaceLow, color: scheme.onSurfaceVariant }}
+                                  >
+                                    No widgets match this filter.
                                   </div>
-                                </motion.div>
+                                );
+                              }
+
+                              return (
+                                <div className="grid grid-cols-2 gap-2">
+                                  {filtered.map((item) => {
+                                    const isSelected = item.id === design.id;
+                                    const isReplica = Boolean(item.replicaId);
+                                    const isWide =
+                                      item.sizePreset === '4x2' ||
+                                      item.sizePreset === '4x3' ||
+                                      item.sizePreset === '3x2';
+                                    return (
+                                      <div
+                                        key={item.id}
+                                        data-testid={`apk-library-item-${item.id}`}
+                                        className={`group flex flex-col overflow-hidden rounded-[20px] transition-transform ${
+                                          isWide ? 'col-span-2' : 'col-span-1'
+                                        }`}
+                                        style={{
+                                          backgroundColor: '#242428',
+                                          border: `1px solid ${isSelected ? '#D71921' : 'rgba(255,255,255,0.08)'}`,
+                                        }}
+                                      >
+                                        <div
+                                          className={`relative flex w-full items-center justify-center overflow-hidden ${
+                                            isWide ? 'min-h-[112px] p-3' : 'min-h-[106px] p-2.5'
+                                          }`}
+                                          style={{ backgroundColor: '#3A3A40' }}
+                                        >
+                                          <button
+                                            type="button"
+                                            aria-label={`Pin ${item.title} to Home Screen`}
+                                            onClick={() => {
+                                              onSelectFromLibrary(item);
+                                              setPhoneMode('home');
+                                            }}
+                                            className="absolute inset-0 z-10 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#D71921]"
+                                          />
+                                          <div
+                                            aria-hidden="true"
+                                            className="pointer-events-none flex w-full items-center justify-center"
+                                          >
+                                            {isReplica ? (
+                                              <NothingWidgetReplica
+                                                design={item}
+                                                size={item.sizePreset}
+                                                thumbnail
+                                              />
+                                            ) : (
+                                              <span
+                                                className="flex h-12 w-full max-w-[140px] flex-col items-center justify-center rounded-2xl px-2 text-center"
+                                                style={{
+                                                  backgroundColor:
+                                                    item.colorMode === 'dynamic'
+                                                      ? scheme.primaryContainer
+                                                      : item.backgroundColor,
+                                                  color:
+                                                    item.colorMode === 'dynamic'
+                                                      ? scheme.onPrimaryContainer
+                                                      : item.textColor,
+                                                }}
+                                              >
+                                                <span className="truncate text-[10px] font-bold">
+                                                  {item.title}
+                                                </span>
+                                                <span className="text-[8px] opacity-75">
+                                                  {item.sizePreset} · AI
+                                                </span>
+                                              </span>
+                                            )}
+                                          </div>
+                                        </div>
+
+                                        <div className="flex flex-col items-center gap-1.5 px-2 pb-2 pt-2 text-center">
+                                          <div className="w-full min-w-0">
+                                            <div className="truncate text-[11px] font-semibold leading-tight text-white">
+                                              {item.title}
+                                            </div>
+                                            <div className="mt-0.5 text-[9.5px] leading-tight text-white/60">
+                                              {item.sizePreset}
+                                            </div>
+                                          </div>
+                                          <div className="flex items-center justify-center gap-1">
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                onSelectFromLibrary(item);
+                                                showPhoneToast(`Active: ${item.title}`);
+                                              }}
+                                              aria-label={`Use ${item.title}`}
+                                              className="rounded-full px-2 py-0.5 text-[9px] font-semibold transition-colors"
+                                              style={{
+                                                backgroundColor: isSelected ? '#D71921' : 'rgba(255,255,255,0.12)',
+                                                color: '#FFFFFF',
+                                              }}
+                                            >
+                                              {isSelected ? 'On' : 'Use'}
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                onSelectFromLibrary(item);
+                                                setPhoneMode('home');
+                                              }}
+                                              aria-label={`Pin ${item.title}`}
+                                              className="rounded-full px-2 py-0.5 text-[9px] font-semibold text-white/85 hover:bg-white/10"
+                                            >
+                                              Pin
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => onDeleteFromLibrary(item.id)}
+                                              aria-label={`Delete ${item.title}`}
+                                              className="rounded-full p-1 text-white/55 hover:text-white"
+                                            >
+                                              <Trash2 className="h-2.5 w-2.5" aria-hidden="true" />
+                                            </button>
+                                          </div>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
                               );
-                            })}
-                          </AnimatePresence>
+                            })()}
                           </>
                         )}
                       </motion.div>
@@ -3424,7 +3480,7 @@ export function AndroidAppPreview({
                       layout
                       transition={STUDIO_SPRING}
                       className={`flex w-full ${
-                        design.sizePreset === '2x2' ? 'justify-start' : 'justify-center'
+                        design.sizePreset === '2x2' && !design.replicaId ? 'justify-start' : 'justify-center'
                       }`}
                     >
                       <AnimatePresence mode="wait" initial={false}>
@@ -3435,7 +3491,14 @@ export function AndroidAppPreview({
                           exit={{ opacity: 0, scale: 0.95, y: -8 }}
                           transition={STUDIO_SPRING}
                           layout
-                          className={design.sizePreset === '2x2' ? '' : 'w-full'}
+                          className={
+                            design.sizePreset === '1x1' ||
+                            design.sizePreset === '2x2' ||
+                            design.sizePreset === '3x2' ||
+                            (design.replicaId && design.sizePreset === '2x1')
+                              ? 'flex justify-center'
+                              : 'w-full'
+                          }
                         >
                           <WidgetRenderer
                             design={design}
