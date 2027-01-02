@@ -28,6 +28,7 @@ import {
 } from '../utils/widgetSchema';
 import { NothingWidgetReplica } from './NothingWidgetReplica';
 import { NothingCustomWidget } from './NothingCustomWidget';
+import { MakerWidgetRenderer } from './studio/MakerWidgetRenderer';
 
 interface WidgetRendererProps {
   design: WidgetDesign;
@@ -272,6 +273,29 @@ export function WidgetRenderer({
   useEffect(() => {
     setImgFailed(false);
   }, [design.imageUrl]);
+
+  if (design.makerDoc) {
+    return (
+      <MakerWidgetRenderer
+        doc={design.makerDoc}
+        size={size}
+        fillContainer
+        thumbnail={compactPreview}
+        onUpdateDoc={
+          onUpdate ? (nextDoc) => onUpdate({ ...design, makerDoc: nextDoc, title: nextDoc.title }) : undefined
+        }
+        onTriggerAction={(action) => {
+          if (action.type === 'refresh-weather' && onRefreshLive) {
+            onRefreshLive(design);
+            return;
+          }
+          if (onLaunchTarget && (action.url || action.targetPackage || action.targetActivity)) {
+            onLaunchTarget(design, action.url, action.targetPackage, action.targetActivity);
+          }
+        }}
+      />
+    );
+  }
 
   if (design.replicaId) {
     return (

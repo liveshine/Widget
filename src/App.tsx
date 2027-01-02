@@ -12,8 +12,16 @@ import {
 } from './utils/materialTheme';
 import { SEED_WIDGETS, sanitizeWidgetDesign, type WidgetDesign } from './utils/widgetSchema';
 import { NOTHING_REPLICA_WIDGETS } from './utils/nothingPack';
+import {
+  MAKER_TEMPLATES,
+  cloneMakerDoc,
+  convertDesignToMakerDoc,
+  type MakerDocument,
+} from './utils/makerSchema';
 import { downloadAndroidRepoZip } from './android/refactoredRepo';
 import { TopBar, type ActiveTab } from './components/TopBar';
+import { WidgetMakerStudio } from './components/studio/WidgetMakerStudio';
+import { StudioLibraryView } from './components/studio/StudioLibraryView';
 import { AndroidAppPreview } from './components/AndroidAppPreview';
 import { AndroidExportView } from './components/AndroidExportView';
 
@@ -68,11 +76,18 @@ function loadThemePrefs(): {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('preview');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('maker');
   const [library, setLibrary] = useState<WidgetDesign[]>(() => loadLibrary());
   const [activeDesign, setActiveDesign] = useState<WidgetDesign>(
     () => loadLibrary()[0] ?? DEFAULT_LIBRARY[0]
   );
+  const [makerSeed, setMakerSeed] = useState<{
+    doc: MakerDocument;
+    editingId: string | null;
+  }>(() => ({
+    doc: cloneMakerDoc(MAKER_TEMPLATES[2].doc), // Start on Habit Progress Ring — immediately impressive & intuitive
+    editingId: null,
+  }));
   const [themePrefs, setThemePrefs] = useState(() => loadThemePrefs());
   const [downloading, setDownloading] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -138,13 +153,27 @@ export default function App() {
   };
 
   const handleGenerated = (design: WidgetDesign) => {
-    const uniqueId =
-      library.some((item) => item.id === design.id)
-        ? `w-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-        : design.id;
+    const uniqueId = library.some((item) => item.id === design.id)
+      ? `w-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      : design.id;
     const savedDesign: WidgetDesign = { ...design, id: uniqueId };
     setActiveDesign(savedDesign);
     setLibrary((prev) => [savedDesign, ...prev]);
+  };
+
+  const handleSaveMakerWidget = (design: WidgetDesign, pinToHome: boolean) => {
+    setLibrary((prev) => {
+      const exists = prev.some((i) => i.id === design.id);
+      if (exists) return prev.map((i) => (i.id === design.id ? design : i));
+      return [design, ...prev];
+    });
+    setActiveDesign(design);
+    if (pinToHome) {
+      setActiveTab('preview');
+      notify(`Pinned "${design.title}" to Home Preview`);
+    } else {
+      notify(`Saved "${design.title}" offline to Library`);
+    }
   };
 
   const handleDuplicateWidget = (item: WidgetDesign) => {
@@ -169,6 +198,7 @@ export default function App() {
         ...(p.options ? { options: [...p.options] } : {}),
       })),
       ...(item.replicaState ? { replicaState: { ...item.replicaState } } : {}),
+      ...(item.makerDoc ? { makerDoc: cloneMakerDoc(item.makerDoc) } : {}),
       ...(item.nothingSpec
         ? {
             nothingSpec: {
@@ -240,6 +270,42 @@ export default function App() {
       />
 
       <main>
+        {activeTab === 'maker' && (
+          <WidgetMakerStudio
+            initialDoc={makerSeed.doc}
+            editingWidgetId={makerSeed.editingId}
+            onSaveWidget={handleSaveMakerWidget}
+            onNotify={notify}
+          />
+        )}
+
+        {activeTab === 'library' && (
+          <StudioLibraryView
+            library={library}
+            scheme={scheme}
+            onEditInMaker={(item) => {
+              setMakerSeed({
+                doc: convertDesignToMakerDoc(item),
+                editingId: item.makerDoc ? item.id : null,
+              });
+              setActiveTab('maker');
+            }}
+            onOpenOnHome={(item) => {
+              setActiveDesign(item);
+              setActiveTab('preview');
+            }}
+            onDuplicate={handleDuplicateWidget}
+            onDelete={handleDelete}
+            onCreateNew={() => {
+              setMakerSeed({
+                doc: cloneMakerDoc(MAKER_TEMPLATES[9].doc),
+                editingId: null,
+              });
+              setActiveTab('maker');
+            }}
+          />
+        )}
+
         {activeTab === 'preview' && (
           <AndroidAppPreview
             design={activeDesign}
@@ -275,12 +341,14 @@ export default function App() {
         )}
       </main>
 
-      <footer className="mt-8 border-t border-m3-outline-variant/50 py-5">
-        <div className="mx-auto flex max-w-[1220px] flex-wrap items-center justify-between gap-2 px-4 text-xs text-m3-on-surface-variant sm:px-6">
-          <span>Widget Studio · Material 3 APK preview for liveshine/Widget</span>
-          <span>Keep signing/widget-studio-signing.p12.enc.b64 when pushing</span>
-        </div>
-      </footer>
+      {activeTab !== 'maker' && (
+        <footer className="mt-6 border-t border-m3-outline-variant/50 py-4">
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 text-xs text-m3-on-surface-variant sm:px-6">
+            <span>Widget Studio · Offline widget maker with optional AI helper</span>
+            <span>Changes save automatically on this device</span>
+          </div>
+        </footer>
+      )}
 
       {toast && (
         <div

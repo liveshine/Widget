@@ -25,6 +25,11 @@ import {
   type NothingArchetype,
   type NothingPaletteId,
 } from './src/utils/nothingAiSchema.ts';
+import {
+  STUDIO_ASSIST_RESPONSE_SCHEMA,
+  STUDIO_ASSIST_SYSTEM_INSTRUCTION,
+  sanitizeMakerDoc,
+} from './src/utils/makerSchema.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -594,6 +599,99 @@ app.post('/api/generate-widget', async (req: Request, res: Response) => {
     res.json({ design, metadata });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to generate Nothing OS widget.';
+    const status = message.includes('GEMINI_API_KEY')
+      ? 500
+      : message.includes('429') || message.includes('RESOURCE_EXHAUSTED')
+        ? 429
+        : 502;
+    res.status(status).json({ error: message });
+  }
+});
+
+app.post('/api/studio-assist', async (req: Request, res: Response) => {
+  const body = req.body ?? {};
+  const prompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 700) : '';
+  const model = resolveModel(body.model);
+  const currentDoc = sanitizeMakerDoc(body.doc);
+
+  if (!prompt) {
+    res.status(400).json({ error: 'Type a question or describe what you want to change.' });
+    return;
+  }
+
+  const inputText = [
+    `User request: ${prompt}`,
+    currentDoc ? `Current MakerDocument JSON:\n${JSON.stringify(currentDoc)}` : 'Current MakerDocument: (empty)',
+    'Reply strictly with STUDIO_ASSIST_RESPONSE_SCHEMA JSON.',
+  ].join('\n\n');
+
+  try {
+    const ai = getAiClient();
+    const runModel = async (targetModel: string) =>
+      Promise.race([
+        ai.interactions.create({
+          model: targetModel,
+          input: inputText,
+          system_instruction: STUDIO_ASSIST_SYSTEM_INSTRUCTION,
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: STUDIO_ASSIST_RESPONSE_SCHEMA,
+          },
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Request timed out')), 22000)
+        ),
+      ]);
+
+    let interaction;
+    try {
+      interaction = await runModel(model);
+    } catch (firstErr) {
+      if (model !== 'gemini-3.5-flash-lite') {
+        interaction = await runModel('gemini-3.5-flash-lite');
+      } else {
+        throw firstErr;
+      }
+    }
+
+    const rawText = interaction.output_text?.trim();
+    if (!rawText) {
+      res.status(502).json({ error: 'AI returned an empty reply. Try again.' });
+      return;
+    }
+
+    const parsed = JSON.parse(rawText) as {
+      message?: unknown;
+      tips?: unknown;
+      shouldUpdate?: unknown;
+      docJson?: unknown;
+    };
+
+    const message =
+      typeof parsed.message === 'string' && parsed.message.trim()
+        ? parsed.message.trim().slice(0, 500)
+        : 'Here is an updated design suggestion for your widget.';
+    const tips = Array.isArray(parsed.tips)
+      ? parsed.tips
+          .filter((t): t is string => typeof t === 'string' && Boolean(t.trim()))
+          .map((t) => t.trim().slice(0, 140))
+          .slice(0, 3)
+      : [];
+
+    let suggestedDoc = null;
+    if (parsed.shouldUpdate && typeof parsed.docJson === 'string' && parsed.docJson.trim()) {
+      try {
+        suggestedDoc = sanitizeMakerDoc(JSON.parse(parsed.docJson));
+      } catch {
+        suggestedDoc = null;
+      }
+    }
+
+    res.json({ message, tips, suggestedDoc });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Assistant request failed.';
     const status = message.includes('GEMINI_API_KEY')
       ? 500
       : message.includes('429') || message.includes('RESOURCE_EXHAUSTED')

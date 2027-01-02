@@ -11,6 +11,7 @@ import {
   sanitizeNothingSpec,
   type NothingWidgetSpec,
 } from './nothingAiSchema';
+import { sanitizeMakerDoc, type MakerDocument } from './makerSchema';
 
 export type WidgetKind =
   | 'text'
@@ -177,6 +178,7 @@ export interface WidgetDesign {
   replicaShape?: 'responsive' | 'square';
   replicaState?: Record<string, string | number | boolean>;
   nothingSpec?: NothingWidgetSpec;
+  makerDoc?: MakerDocument;
   updatedAt: number;
 }
 
@@ -2035,6 +2037,10 @@ export function sanitizeWidgetDesign(
     ...(raw.nothingSpec && typeof raw.nothingSpec === 'object'
       ? { nothingSpec: sanitizeNothingSpec(raw.nothingSpec, safeUrl) }
       : {}),
+    ...(() => {
+      const cleaned = raw.makerDoc ? sanitizeMakerDoc(raw.makerDoc) : null;
+      return cleaned ? { makerDoc: cleaned } : {};
+    })(),
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
   };
 }
