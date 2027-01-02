@@ -22,30 +22,27 @@ import {
   SEED_WIDGETS,
 } from './widgetSchema';
 
-test('starter library widgets showcase distinct AI-generated layouts, finishes, and blocks without fake gibberish', () => {
+test('starter library widgets showcase Nothing OS archetypes without old generic M3 seeds', () => {
   assert.equal(SEED_WIDGETS.length, 5);
-  const layouts = new Set<string>();
-  const finishes = new Set<string>();
+  const archetypes = new Set<string>();
+  const palettes = new Set<string>();
   for (const item of SEED_WIDGETS) {
-    assert.equal(Boolean(item.createdByAi), true);
-    assert.ok(effectiveBlocks(item).length >= 1);
-    layouts.add(item.layoutMode);
-    finishes.add(item.surfaceFinish);
+    assert.ok(item.nothingSpec);
+    assert.equal(item.surfaceFinish, 'dot-matrix');
+    archetypes.add(item.nothingSpec.archetype);
+    palettes.add(item.nothingSpec.palette);
   }
-  assert.ok(layouts.size >= 3);
-  assert.ok(finishes.size >= 3);
+  assert.equal(archetypes.size, 5);
+  assert.ok(palettes.size >= 3);
 
-  const clocks = SEED_WIDGETS.find((w) => w.id === 'ai-nothing-clocks');
+  const clocks = SEED_WIDGETS.find((w) => w.id === 'nt-world-clocks');
   assert.ok(clocks);
-  assert.equal(clocks.blocks.length, 2);
-  assert.equal(clocks.blocks.every((b) => b.type === 'live_clock'), true);
+  assert.equal(clocks.nothingSpec?.clocks?.length, 2);
 
-  const settings = SEED_WIDGETS.find((w) => w.id === 'ai-quick-settings');
-  assert.ok(settings);
-  const tileBlock = settings.blocks.find((b) => b.type === 'action_tiles');
-  assert.equal(tileBlock?.tiles?.length, 4);
-  const distinctActivities = new Set(tileBlock?.tiles?.map((t) => t.targetActivity));
-  assert.equal(distinctActivities.size, 4);
+  const combo = SEED_WIDGETS.find((w) => w.id === 'nt-ai-combo-bar');
+  assert.ok(combo);
+  assert.equal(combo.nothingSpec?.links?.length, 6);
+  assert.equal(combo.createdByAi, false);
 });
 
 test('sanitizeWidgetDesign preserves dot-matrix finish, blocks, and createdByAi', () => {

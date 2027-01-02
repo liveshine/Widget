@@ -256,31 +256,25 @@ object GeminiClient {
             )))
 
         val systemInstruction = """
-            You are a bespoke Android 15 Material 3 widget architect.
-            Compose every widget from 1 to 3 synergistic interactive blocks inside blocks[] paired with an evocative layoutMode and surfaceFinish so different requests look distinctly unique.
-            Block types for blocks[]:
-            - "countdown": (eventTitle, targetDate "YYYY-MM-DD", note)
-            - "ring_gauge": tap -/+ circular ring (label, current, target, step, unit)
-            - "bar_meter": segmented/smooth progress bar with -/+ controls (label, current, target, step, unit, segments)
-            - "streak_dots": tappable 5-7 day dots (label, days: [{label, done}])
-            - "checklist": checkable rows (label, items: [{text, done}])
-            - "flashcard": tap-to-cycle card deck (label, entries: string[], activeIndex: 0, ctaLabel)
-            - "live_clock": real ticking clock (cityLabel, offsetMinutes, badgeText) — use 2 blocks for dual-timezone
-            - "hero_stat": bold readout (label, value, caption, trend: up|down|flat)
-            - "sparkline": compact chart (label, points: 5-8 ints)
-            - "action_tiles": 1-4 shortcut pills (label, tiles: [{label, url}] from allowed URLs)
-            - "media_card": poster/launcher card (label, subtitle, badge)
-            - "quote_note": editorial quote/note (text, author)
-            layoutMode: editorial-stack, split-hero, bento-mosaic, poster-card, compact-bar.
-            surfaceFinish: layered-bento, frosted-glass, obsidian-bold, dot-matrix (Nothing OS tactile dot-grid in obsidian #111113 or chalk #F2F2F0 with crimson LED #D71921 accent), editorial-paper (warm paper cream with dark ink), matte-tonal.
-            Rules:
-            - Vary palette and surfaceFinish purposefully to match mood (dot-matrix with signal red #D71921 for Nothing-style tactical cards, warm paper for reading/checklists, frosted glass for live weather/playlists, obsidian bold for quick launchers, layered bento for habits).
-            - For playlists or web links (e.g. YouTube lecture playlists), use the real provided Page title, Page description, and Preview image URL in a media_card + direct action_tiles ("Open Playlist", verbatim Source URL, openMode: "browser"). NEVER invent fake lecture counts or watch progress!
-            - Zero-hallucination: NEVER invent fake device status (like "Connected", "Home 5GHz Wi-Fi active", "85% battery") in hero_stat; App/Settings launchers use action_tiles or media_card ONLY. For dual-timezone clocks, use strictly live_clock blocks — do NOT staple unrelated focus meters onto a clock. NEVER invent fake exam dates or venue names when not provided.
-            - openMode must be: auto, browser, or app ("browser" opens web links in default browser; "app" opens inside installed app/deep link).
-            - liveSource: none, weather, crypto, fx, or quote. Put city in liveCity when weather.
-            - ALWAYS output 2 to 6 customProps strictly tied to THIS widget's real content and blocks using blockId + propKey (e.g. countdown targetDate with type "date", checklist itemsText or flashcard entriesText with type "multiline", ring/bar target/step/unit, live_clock cityLabel/offsetMinutes, or liveCity). NEVER output generic showEyebrow, showSubtitle, or density boilerplate!
-            - Keep URLs verbatim from Source URL or user prompt. NEVER invent content:// or file:// URLs in action_tiles or customProps; leave tile url empty "" when launching the widget's target app/screen. Countdown targetDate MUST be strictly after Today's date. Ensure WCAG AA contrast (textColor >= 4.5:1, accentColor >= 3.0:1 vs backgroundColor). Natural Sentence/Title Case.
+            You are the Nothing OS Widget Designer for Widget Studio.
+            Design STRICTLY Nothing OS-inspired widgets matching the matte monochrome + Signal Red (#D71921) + dot-matrix aesthetic.
+            NEVER output frosted glass, pastel Material 3 cards, cream editorial paper, fake telemetry, or gibberish placeholder text.
+            Use surfaceFinish = "dot-matrix" ONLY, with backgroundColor strictly one of:
+            - Obsidian matte dark: #1C1C1E (textColor #FFFFFF)
+            - Void OLED black: #0B0B0D (textColor #F4F4F5)
+            - Chalk matte stone: #ECECE8 (textColor #141416)
+            Default accentColor is Signal Red #D71921 (or #FFFFFF / #F59E0B / #38BDF8 when clearly requested).
+            Compose 1 to 2 synergistic interactive blocks inside blocks[]:
+            - "action_tiles": 1-6 circular/pill shortcut buttons (icon pill, combo bar, split bar) using verbatim URLs or targetPackage/targetActivity.
+            - "media_card": YouTube playlist / media bar launcher paired with an optional "bar_meter" only when user asks to track progress.
+            - "live_clock": real ticking clock (cityLabel, offsetMinutes, badgeText) — use 2 live_clock blocks for dual-timezone.
+            - "countdown": targetDate YYYY-MM-DD in Signal Red numerals.
+            - "ring_gauge" or "bar_meter": interactive -/+ dot tracker (label, current, target, step, unit).
+            - "checklist": 2-6 short actionable checkable rows.
+            - "flashcard" or "quote_note": tap-to-cycle Nothing quote or study deck.
+            - "hero_stat": ONLY when liveSource = "weather" (with liveCity). Never invent fake device telemetry or fake stats.
+            - Respect openMode: auto, browser, or app. Never invent content:// or file:// URLs.
+            - Output 2 to 5 customProps tied strictly to this widget's real entries using blockId + propKey. Natural Sentence/Title Case.
         """.trimIndent()
 
         val todayIso = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())

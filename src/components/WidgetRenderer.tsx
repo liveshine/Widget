@@ -27,6 +27,7 @@ import {
   type WidgetSize,
 } from '../utils/widgetSchema';
 import { NothingWidgetReplica } from './NothingWidgetReplica';
+import { NothingCustomWidget } from './NothingCustomWidget';
 
 interface WidgetRendererProps {
   design: WidgetDesign;
@@ -280,6 +281,20 @@ export function WidgetRenderer({
         thumbnail={compactPreview}
         onUpdate={onUpdate}
         onLaunchTarget={onLaunchTarget}
+      />
+    );
+  }
+
+  if (design.nothingSpec) {
+    return (
+      <NothingCustomWidget
+        design={design}
+        size={size}
+        thumbnail={compactPreview}
+        onUpdate={onUpdate ? (patch) => onUpdate({ ...design, ...patch }) : undefined}
+        onLaunchTarget={onLaunchTarget}
+        onRefreshLive={onRefreshLive ? () => onRefreshLive(design) : undefined}
+        refreshing={refreshing}
       />
     );
   }

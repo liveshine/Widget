@@ -18,7 +18,7 @@ import { AndroidAppPreview } from './components/AndroidAppPreview';
 import { AndroidExportView } from './components/AndroidExportView';
 
 const DEFAULT_LIBRARY: WidgetDesign[] = [...NOTHING_REPLICA_WIDGETS, ...SEED_WIDGETS];
-const STORAGE_KEY = 'widget_studio_m3_library_v5';
+const STORAGE_KEY = 'widget_studio_nothing_library_v6';
 const THEME_KEY = 'widget_studio_m3_theme_v1';
 const FALLBACK_SAGE_SEED = '#3B6352';
 
@@ -142,9 +142,9 @@ export default function App() {
       library.some((item) => item.id === design.id)
         ? `w-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
         : design.id;
-    const aiDesign: WidgetDesign = { ...design, id: uniqueId, createdByAi: true };
-    setActiveDesign(aiDesign);
-    setLibrary((prev) => [aiDesign, ...prev]);
+    const savedDesign: WidgetDesign = { ...design, id: uniqueId };
+    setActiveDesign(savedDesign);
+    setLibrary((prev) => [savedDesign, ...prev]);
   };
 
   const handleDuplicateWidget = (item: WidgetDesign) => {
@@ -169,6 +169,26 @@ export default function App() {
         ...(p.options ? { options: [...p.options] } : {}),
       })),
       ...(item.replicaState ? { replicaState: { ...item.replicaState } } : {}),
+      ...(item.nothingSpec
+        ? {
+            nothingSpec: {
+              ...item.nothingSpec,
+              ...(item.nothingSpec.links
+                ? { links: item.nothingSpec.links.map((l) => ({ ...l })) }
+                : {}),
+              ...(item.nothingSpec.checklist
+                ? { checklist: item.nothingSpec.checklist.map((r) => ({ ...r })) }
+                : {}),
+              ...(item.nothingSpec.clocks
+                ? { clocks: item.nothingSpec.clocks.map((c) => ({ ...c })) }
+                : {}),
+              ...(item.nothingSpec.alarmDays
+                ? { alarmDays: [...item.nothingSpec.alarmDays] }
+                : {}),
+              ...(item.nothingSpec.quotes ? { quotes: [...item.nothingSpec.quotes] } : {}),
+            },
+          }
+        : {}),
       updatedAt: Date.now(),
     };
     setLibrary((prev) => [copy, ...prev]);
