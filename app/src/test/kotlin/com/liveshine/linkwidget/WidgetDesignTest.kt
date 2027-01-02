@@ -102,7 +102,7 @@ class WidgetDesignTest {
         assertEquals(3, decoded.blocks.size)
         assertEquals(8, decoded.blocks[1].segments)
 
-        val adjusted = decoded.adjustProgress("meter", 1)
+        val adjusted = decoded.adjustBlockProgress("meter", 1)
         assertEquals(4, adjusted.blocks[1].current)
 
         val cycled = adjusted.cycleFlashcard("deck", -1)
